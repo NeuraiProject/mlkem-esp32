@@ -1,0 +1,24 @@
+{
+  "name": "mlkem",
+  "version": "0.1.0",
+  "description": "ML-KEM (FIPS 203) post-quantum key encapsulation for ESP32. All three parameter sets (ML-KEM-512/768/1024), built on mlkem-native v2.1.0.",
+  "keywords": "post-quantum, cryptography, key-encapsulation, kem, mlkem, kyber, fips203, pqc, lattice, mlkem512, mlkem768, mlkem1024",
+  "license": "Apache-2.0",
+  "authors": [
+    {
+      "name": "Asimov",
+      "email": "code@neurai.org",
+      "url": "https://neurai.org"
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NeuraiProject/mlkem-esp32"
+  },
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "headers": ["mlkem_native.h"],
+  "export": {
+    "exclude": ["test", "scripts", "docs", "tmp", ".github"]
+  }
+}

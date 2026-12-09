@@ -1,0 +1,52 @@
+# Temporary files
+tmp/
+
+# ESP-IDF build output
+build/
+build-*/
+sdkconfig.old
+managed_components/
+
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake-build-*/
+compile_commands.json
+
+# Compiled objects and firmware images
+*.o
+*.a
+*.d
+*.elf
+*.bin
+*.map
+*.hex
+
+# clangd / language server caches
+.cache/
+.clangd/
+
+# Python (ESP-IDF tools, scripts)
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
