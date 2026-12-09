@@ -76,9 +76,16 @@ nothing has been tested on a real board yet.
 - Six example sketches: `mlkem_simple`, `mlkem_demo_arduino`,
   `mlkem_encrypt_message` (HKDF-SHA256 and AES-256-GCM on the shared
   secret), `mlkem_nvs_storage`, `mlkem_random_source` (the entropy source of
-  the hardware generator, and a CTR-DRBG registered as the random source)
-  and `mlkem_test_vectors`. Every one turns the entropy source on with
+  the hardware generator, a source of the program's own registered as the
+  random source, and what the library does when the source fails) and
+  `mlkem_test_vectors`. Every one turns the entropy source on with
   `bootloader_random_enable()` before anything else.
+- The examples compile with the three generations of the Arduino core for
+  the ESP32 that are in use, 2.0.17, 3.3 and 4.0.0. `mlkem_encrypt_message`
+  takes HMAC and AES-GCM from the Mbed TLS of the core through
+  `symmetric.cpp`, which uses `mbedtls/md.h` and `mbedtls/gcm.h` where they
+  exist and the PSA Crypto API in the core 4.0, where Mbed TLS 4 offers
+  nothing else.
 - `mlkem_test_vectors`, a self-test that runs on the board through the
   public API. It follows the procedure of mlkem-native's known-answer test,
   `gen_KAT.c`, for the three parameter sets, and the SHA-256 of the text it
@@ -96,7 +103,8 @@ nothing has been tested on a real board yet.
   what loads afterwards, and `test/coexist_mldsa`, which uses this library
   and mldsa-esp32 in one program. `test/build_firmware.sh` builds them and
   the examples for ESP32, ESP32-S3 and ESP32-C3, and fails on a warning in a
-  file of this repository.
+  file of this repository. With `--core` it also fails unless the build
+  used the version of the Arduino core that is named.
 - `scripts/package.sh` builds the release ZIP for "Add .ZIP Library" of the
   Arduino IDE, the same bytes every time, with its `SHA256SUMS`.
   `test/package/run.sh` installs that ZIP with arduino-cli into an empty
@@ -105,6 +113,25 @@ nothing has been tested on a real board yet.
 - `scripts/check_examples.sh`: no example includes a file from outside the
   package or an internal header, and every example that draws random
   numbers turns an entropy source on first.
+- `scripts/check_version.sh`: the version is the same in both manifests,
+  the sections of this file are in order, and every document names the
+  release of mlkem-native that is vendored.
+- Releases made by CI. `scripts/release.sh` publishes version `X.Y.Z` when
+  its section of this file gets a date: it creates the release as a draft,
+  uploads the ZIP and `SHA256SUMS`, compares what was uploaded and then
+  publishes, which is when GitHub creates the tag. Run again after a
+  failure, it completes what is missing, from the tagged commit.
+  `scripts/release_notes.sh` writes the notes: the section of this file,
+  the commits since the previous release and the revision of mlkem-native.
+- `test/release/run.sh`, a step of the host tests: those scripts against
+  repositories made on the spot and a stand-in for the GitHub CLI, with
+  every call to GitHub made to fail in turn.
+- `.github/workflows/ci.yml`: the host tests with the 32-bit pass required,
+  the firmware builds for each board with the cores 2.0.17, 3.3.12 and
+  4.0.0, the package test with arduino-cli for the same three cores and
+  with PlatformIO, the checks of the sources, and the release.
+- `scripts/lint.sh`: the syntax of the shell scripts, ShellCheck, and the
+  Python files.
 
 ### Changed
 

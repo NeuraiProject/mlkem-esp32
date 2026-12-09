@@ -3,7 +3,7 @@
 # that everything compiles for every board, without a warning in the files of
 # this repository.
 #
-#   test/build_firmware.sh [--out <dir>] [board ...]
+#   test/build_firmware.sh [--out <dir>] [--core <version>] [board ...]
 #
 # The boards, all three by default:
 #
@@ -38,8 +38,18 @@
 # reason why a cache of an earlier run is never used, whatever
 # PLATFORMIO_BUILD_CACHE_DIR says.
 #
-# Which Arduino-ESP32 this builds against is decided by the espressif32
-# platform that PlatformIO has installed; the script prints it at the end.
+# Which Arduino core for the ESP32 this builds against is decided by the
+# espressif32 platform that PlatformIO has installed, or by the newest one
+# if it has none: the projects only say "platform = espressif32". The script
+# prints the version of the core at the end, read from the core itself. With
+# --core it fails unless that version is the one given or starts with it
+# (--core 4.0.0, --core 2.0), so that a run meant for one generation of the
+# core cannot pass on another. CI installs one platform per job, with
+# "pio pkg install -g --platform <platform>", and names the core it expects:
+#
+#   platformio/espressif32@6.13.0   core 2.0.17
+#   platformio/espressif32@8.0.0    core 3.3.12
+#   platformio/espressif32@9.0.0    core 4.0.0
 #
 # Needs PlatformIO: the command named by PIO, or pio, or the one of
 # ~/.platformio/penv. Network: PlatformIO downloads the platform and the
@@ -61,6 +71,7 @@ fail() {
 }
 
 out=""
+expected_core=""
 boards=""
 while [ $# -gt 0 ]; do
   case $1 in
@@ -68,8 +79,12 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || fail "--out needs a directory"
       out=$2
       shift 2 ;;
+    --core)
+      [ $# -ge 2 ] || fail "--core needs a version"
+      expected_core=$2
+      shift 2 ;;
     -*)
-      echo "usage: $0 [--out <dir>] [board ...]" >&2
+      echo "usage: $0 [--out <dir>] [--core <version>] [board ...]" >&2
       exit 2 ;;
     *)
       case " $all_boards " in
@@ -189,6 +204,25 @@ cat "$out"/logs/*.log |
   sed -n -e 's/^PLATFORM: \([^>]*[^> ]\) *>.*/\1/p' \
     -e 's/^ *- \(framework-arduinoespressif32 @ [^ ]*\).*/\1/p' \
     -e 's/^ *- \(toolchain-[^ ]* @ [^ ]*\).*/\1/p' | sort -u
+
+# The version of the Arduino core, from the header in which the core states
+# it: the names of PlatformIO's packages encode it in more than one way.
+core_dir=$("$pio" system info | sed -n 's/^PlatformIO Core Directory  *//p')
+version_header="$core_dir/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h"
+core=""
+if [ -f "$version_header" ]; then
+  core=$(sed -n 's/^#define ESP_ARDUINO_VERSION_\(MAJOR\|MINOR\|PATCH\)  *\([0-9][0-9]*\).*/\2/p' \
+    "$version_header" | tr '\n' '.' | sed 's/\.$//')
+fi
+echo "Arduino core for the ESP32: ${core:-not found in $core_dir}"
+if [ -n "$expected_core" ]; then
+  case $core in
+    "$expected_core" | "$expected_core".*) ;;
+    *)
+      echo "FAILED: this was built with core '$core', and --core asked for $expected_core" >&2
+      exit 1 ;;
+  esac
+fi
 
 echo
 if [ -n "$failures" ]; then

@@ -53,17 +53,21 @@
 #  15. symbols       the code shared by the parameter sets exists once, every
 #                    symbol of the library has its prefix, and the generic
 #                    randombytes() is neither defined nor called
-#  16. stack build   blocks A and B and steps 4, 6, 8, 9, 11 and 12 again
+#  16. release       the scripts that publish a release, test/release/run.sh:
+#                    against repositories made on the spot and a stand-in
+#                    for the GitHub CLI, what is published and when, and
+#                    what every failure half way leaves behind
+#  17. stack build   blocks A and B and steps 4, 6, 8, 9, 11 and 12 again
 #                    with the working memory on the stack
 #                    (MLKEM_ESP32_USE_STACK)
-#  17. 32 bits       the same again as a 32-bit program (-m32): pointers and
+#  18. 32 bits       the same again as a 32-bit program (-m32): pointers and
 #                    size_t of the size they have on an ESP32
 #
 #   test/host/run.sh [build-dir]
 #
 # Needs a C compiler, a C++ compiler, nm, size and objdump (binutils),
-# sha256sum, python3 and the usual POSIX tools. CC, CXX and PYTHON choose the
-# programs; CC and CXX may carry options.
+# sha256sum, python3, git, zip and the usual POSIX tools. CC, CXX and PYTHON
+# choose the programs; CC and CXX may carry options.
 #
 # Network: only steps 7, 12 and 13 use files from outside the repository,
 # and only scripts/pinned.py fetches them: the first time, into test/.cache,
@@ -72,7 +76,7 @@
 # failure, never a skipped test. MLKEM_PINNED_DIR names another directory
 # and MLKEM_PINNED_OFFLINE=1 forbids downloading.
 #
-# Step 17 needs the 32-bit libraries of the compiler, sanitizers included
+# Step 18 needs the 32-bit libraries of the compiler, sanitizers included
 # (gcc-multilib and g++-multilib on Debian and Ubuntu). It starts with the
 # pre-check of step 2, built for 32 bits. If that fails, the step is
 # announced as NOT EXECUTED and the rest still counts; with
@@ -673,6 +677,9 @@ cmp -s "$sym/platform" "$sym/platform.expected" || {
   fail "symbols: the functions left for the platform are not mlkem_esp32_alloc, mlkem_esp32_default_rng and mlkem_esp32_free"
 }
 echo "left for the platform: $(tr '\n' ' ' < "$sym/platform")"
+
+step "release"
+PYTHON="$python" "$root/test/release/run.sh" "$out/release" || fail "release"
 
 prefix="stack build: "
 variant "$out/stack" "-DMLKEM_ESP32_USE_STACK"

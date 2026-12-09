@@ -41,25 +41,24 @@
  *   who sent the message. Public keys are authenticated with a signature,
  *   for example ML-DSA.
  *
- * AES-GCM and HMAC come from mbedTLS, which is part of the ESP32 core.
+ * HMAC and AES-GCM come from Mbed TLS, which is part of the ESP32 core. The
+ * way to call them is not the same in every version of the core, and
+ * symmetric.cpp, next to this file, holds the form each version needs.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <Arduino.h>
 #include <bootloader_random.h>
-#include <mbedtls/gcm.h>
-#include <mbedtls/md.h>
 
 #include <MLKEM768.h>
 
-static const size_t AEAD_KEY_SIZE = 32;   /* AES-256 */
-static const size_t AEAD_NONCE_SIZE = 12; /* AES-GCM */
-static const size_t AEAD_TAG_SIZE = 16;   /* AES-GCM */
+#include "symmetric.h"
 
 /* A packet is the KEM ciphertext, the encrypted message and the tag. */
 static const size_t MAX_MESSAGE_BYTES = 128;
-static const size_t PACKET_OVERHEAD = MLKEM768::CIPHERTEXT_SIZE + AEAD_TAG_SIZE;
+static const size_t PACKET_OVERHEAD =
+    MLKEM768::CIPHERTEXT_SIZE + symmetric::TAG_SIZE;
 
 /* The receiver's key pair. */
 static uint8_t receiverPk[MLKEM768::PUBLIC_KEY_SIZE];
@@ -68,52 +67,15 @@ static uint8_t receiverSk[MLKEM768::SECRET_KEY_SIZE];
 /* What travels from the sender to the receiver. */
 static uint8_t packet[PACKET_OVERHEAD + MAX_MESSAGE_BYTES];
 
-/*
- * HKDF-SHA256 (RFC 5869) with an empty salt, for up to 32 bytes of output:
- * derives from the shared secret the key material that `label` names.
- *
- * Written with HMAC because not every ESP32 core has the HKDF of mbedTLS
- * compiled in.
- */
-static bool deriveBytes(const uint8_t *secret, size_t secretLen,
-                        const char *label, uint8_t *out, size_t outLen) {
-  const mbedtls_md_info_t *sha256 = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-  const uint8_t salt[32] = {0};
-  const uint8_t one = 0x01;
-  uint8_t prk[32];
-  uint8_t block[32];
-  mbedtls_md_context_t hmac;
-
-  if (sha256 == NULL || outLen > sizeof(block)) {
-    return false;
-  }
-  mbedtls_md_init(&hmac);
-  bool ok =
-      // Extract: PRK = HMAC(salt, secret)
-      mbedtls_md_hmac(sha256, salt, sizeof(salt), secret, secretLen, prk) == 0 &&
-      // Expand, first block: T(1) = HMAC(PRK, label || 0x01)
-      mbedtls_md_setup(&hmac, sha256, 1) == 0 &&
-      mbedtls_md_hmac_starts(&hmac, prk, sizeof(prk)) == 0 &&
-      mbedtls_md_hmac_update(&hmac, (const uint8_t *)label, strlen(label)) == 0 &&
-      mbedtls_md_hmac_update(&hmac, &one, 1) == 0 &&
-      mbedtls_md_hmac_finish(&hmac, block) == 0;
-  mbedtls_md_free(&hmac);
-  if (ok) {
-    memcpy(out, block, outLen);
-  }
-  MLKEM768::secureZero(prk, sizeof(prk));
-  MLKEM768::secureZero(block, sizeof(block));
-  return ok;
-}
-
 /* The AES key and the nonce for the one message of a shared secret. */
 static bool deriveKeyAndNonce(const uint8_t *sharedSecret, uint8_t *key,
                               uint8_t *nonce) {
-  return deriveBytes(sharedSecret, MLKEM768::SHARED_SECRET_SIZE,
-                     "mlkem-esp32 example: AES-256-GCM key", key, AEAD_KEY_SIZE) &&
-         deriveBytes(sharedSecret, MLKEM768::SHARED_SECRET_SIZE,
-                     "mlkem-esp32 example: AES-256-GCM nonce", nonce,
-                     AEAD_NONCE_SIZE);
+  return symmetric::derive(sharedSecret, MLKEM768::SHARED_SECRET_SIZE,
+                           "mlkem-esp32 example: AES-256-GCM key", key,
+                           symmetric::KEY_SIZE) &&
+         symmetric::derive(sharedSecret, MLKEM768::SHARED_SECRET_SIZE,
+                           "mlkem-esp32 example: AES-256-GCM nonce", nonce,
+                           symmetric::NONCE_SIZE);
 }
 
 /*
@@ -127,11 +89,11 @@ static size_t encryptFor(const uint8_t *publicKey, size_t publicKeyLen,
                          const uint8_t *message, size_t messageLen,
                          uint8_t *out) {
   uint8_t sharedSecret[MLKEM768::SHARED_SECRET_SIZE];
-  uint8_t key[AEAD_KEY_SIZE];
-  uint8_t nonce[AEAD_NONCE_SIZE];
+  uint8_t key[symmetric::KEY_SIZE];
+  uint8_t nonce[symmetric::NONCE_SIZE];
   uint8_t *kemCiphertext = out;
-  uint8_t *encrypted = out + MLKEM768::CIPHERTEXT_SIZE;
-  uint8_t *tag = encrypted + messageLen;
+  /* The encrypted message, and its tag right after it. */
+  uint8_t *sealed = out + MLKEM768::CIPHERTEXT_SIZE;
   size_t packetLen = 0;
 
   // The length is the one received: a key of another size, or one that is
@@ -143,18 +105,12 @@ static size_t encryptFor(const uint8_t *publicKey, size_t publicKeyLen,
     return 0;
   }
 
-  mbedtls_gcm_context gcm;
-  mbedtls_gcm_init(&gcm);
   if (deriveKeyAndNonce(sharedSecret, key, nonce) &&
-      mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, AEAD_KEY_SIZE * 8) == 0 &&
-      mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, messageLen, nonce,
-                                AEAD_NONCE_SIZE, NULL, 0, message, encrypted,
-                                AEAD_TAG_SIZE, tag) == 0) {
+      symmetric::seal(key, nonce, message, messageLen, sealed)) {
     packetLen = PACKET_OVERHEAD + messageLen;
   } else {
     Serial.println("  sender: could not encrypt");
   }
-  mbedtls_gcm_free(&gcm);
 
   MLKEM768::secureZero(sharedSecret, sizeof(sharedSecret));
   MLKEM768::secureZero(key, sizeof(key));
@@ -172,8 +128,8 @@ static bool decryptPacket(const uint8_t *received, size_t receivedLen,
                           const uint8_t *secretKey, size_t secretKeyLen,
                           uint8_t *out, size_t *outLen) {
   uint8_t sharedSecret[MLKEM768::SHARED_SECRET_SIZE];
-  uint8_t key[AEAD_KEY_SIZE];
-  uint8_t nonce[AEAD_NONCE_SIZE];
+  uint8_t key[symmetric::KEY_SIZE];
+  uint8_t nonce[symmetric::NONCE_SIZE];
   bool ok = false;
 
   // Lengths first: the packet comes from outside.
@@ -184,8 +140,7 @@ static bool decryptPacket(const uint8_t *received, size_t receivedLen,
   }
   size_t messageLen = receivedLen - PACKET_OVERHEAD;
   const uint8_t *kemCiphertext = received;
-  const uint8_t *encrypted = received + MLKEM768::CIPHERTEXT_SIZE;
-  const uint8_t *tag = encrypted + messageLen;
+  const uint8_t *sealed = received + MLKEM768::CIPHERTEXT_SIZE;
 
   // This returns 0 for every ciphertext of the right length. If it was
   // altered, the shared secret is simply not the sender's.
@@ -197,25 +152,17 @@ static bool decryptPacket(const uint8_t *received, size_t receivedLen,
     return false;
   }
 
-  mbedtls_gcm_context gcm;
-  mbedtls_gcm_init(&gcm);
-  if (deriveKeyAndNonce(sharedSecret, key, nonce) &&
-      mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, AEAD_KEY_SIZE * 8) == 0) {
-    // Decrypts and checks the tag. With a wrong key or an altered packet
-    // the tag does not verify.
-    if (mbedtls_gcm_auth_decrypt(&gcm, messageLen, nonce, AEAD_NONCE_SIZE, NULL, 0,
-                                 tag, AEAD_TAG_SIZE, encrypted, out) == 0) {
-      *outLen = messageLen;
-      ok = true;
-    } else {
-      // Do not use what a failed decryption left in the buffer.
-      MLKEM768::secureZero(out, MAX_MESSAGE_BYTES);
-      Serial.println("  receiver: the tag does not verify, packet rejected");
-    }
+  if (!deriveKeyAndNonce(sharedSecret, key, nonce)) {
+    Serial.println("  receiver: could not derive the key");
+  } else if (symmetric::open(key, nonce, sealed, messageLen, out)) {
+    // Decrypted, and the tag verifies.
+    *outLen = messageLen;
+    ok = true;
   } else {
-    Serial.println("  receiver: could not set up the decryption");
+    // With a wrong key or an altered packet the tag does not verify, and
+    // open() has left nothing in the buffer.
+    Serial.println("  receiver: the tag does not verify, packet rejected");
   }
-  mbedtls_gcm_free(&gcm);
 
   MLKEM768::secureZero(sharedSecret, sizeof(sharedSecret));
   MLKEM768::secureZero(key, sizeof(key));

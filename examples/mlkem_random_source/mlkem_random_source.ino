@@ -9,13 +9,19 @@
  * Otherwise ESP-IDF documents its output as pseudo-random only. The library
  * enables none of them: that is for the sketch to do.
  *
- * This sketch shows two ways to work with the radio off:
+ * This sketch shows two things:
  *
- *   1. Enable the SAR ADC entropy source around the operations that draw
- *      random numbers.
- *   2. Register a random source of your own. Here it is the CTR-DRBG of
- *      mbedTLS, seeded once while the entropy source is enabled, which then
- *      keeps working with the entropy source off.
+ *   1. With the radio off, enabling the SAR ADC entropy source around the
+ *      operations that draw random numbers.
+ *   2. Registering a random source of your own. Here it is a guard in front
+ *      of the hardware generator: it hands out random numbers only while
+ *      the sketch has the entropy source on, and otherwise makes the
+ *      operation fail. A key made from numbers that could be guessed is
+ *      worse than no key, because afterwards nothing tells it apart from a
+ *      good one.
+ *
+ * A program that has a generator of its own, such as a DRBG that it seeds
+ * itself or a secure element, registers it in the same way.
  *
  * bootloader_random_enable() must not be used while Wi-Fi, Bluetooth, the
  * ADC or (on the ESP32) I2S are in use; disable it before starting them.
@@ -27,8 +33,6 @@
 
 #include <Arduino.h>
 #include <bootloader_random.h>
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/entropy.h>
 
 #include <MLKEM768.h>
 
@@ -36,25 +40,27 @@ static uint8_t pk[MLKEM768::PUBLIC_KEY_SIZE];
 static uint8_t sk[MLKEM768::SECRET_KEY_SIZE];
 static uint8_t ct[MLKEM768::CIPHERTEXT_SIZE];
 
-static mbedtls_entropy_context entropy;
-static mbedtls_ctr_drbg_context drbg;
-static SemaphoreHandle_t drbgLock;
+/* Whether the sketch has the entropy source on. The sketch keeps it up to
+ * date: nothing in the ESP32 answers that question. */
+static volatile bool entropySourceOn = false;
 
 /*
- * A random source for the library: fills out and returns 0, or returns
- * non-zero to make the operation fail.
+ * A random source for the library. It fills `out` and returns 0, or returns
+ * non-zero, and then the operation that asked fails with MLK_ERR_RNG_FAIL
+ * and leaves its outputs at zero.
  *
- * The library may call it from several tasks at once, and a DRBG has a
- * state that two tasks must not advance at the same time: hence the lock.
+ * `context` is the pointer given when the source was registered. The
+ * library may call the source from several tasks at once, so a source that
+ * keeps a state, as a DRBG does, must protect it with a lock. This one only
+ * reads a flag.
  */
-static int drbgSource(uint8_t *out, size_t outlen, void *context) {
-  mbedtls_ctr_drbg_context *generator = (mbedtls_ctr_drbg_context *)context;
-  if (xSemaphoreTake(drbgLock, portMAX_DELAY) != pdTRUE) {
+static int guardedSource(uint8_t *out, size_t outlen, void *context) {
+  const volatile bool *sourceOn = (const volatile bool *)context;
+  if (!*sourceOn) {
     return -1;
   }
-  int ret = mbedtls_ctr_drbg_random(generator, out, outlen);
-  xSemaphoreGive(drbgLock);
-  return ret;
+  // The default source of the library: the hardware generator.
+  return mlkem_esp32_default_rng(out, outlen, NULL);
 }
 
 /* Generate a key pair, encapsulate to it and decapsulate. */
@@ -72,42 +78,65 @@ static bool roundTrip() {
   return ok;
 }
 
+/* What loop() repeats, for a serial monitor that is opened late. */
+static const char *verdict = "Running...";
+
+static bool allZero(const uint8_t *data, size_t size) {
+  uint8_t any = 0;
+  for (size_t i = 0; i < size; i++) {
+    any |= data[i];
+  }
+  return any == 0;
+}
+
 void setup() {
   // --- 1. Hardware generator, with the entropy source enabled ---
   bootloader_random_enable();
+  entropySourceOn = true;
 
   Serial.begin(115200);
   delay(1000);
+  bool direct = roundTrip();
   Serial.printf("1. Key pair and shared secret with the SAR ADC entropy "
-                "source: %s\n",
-                roundTrip() ? "OK" : "FAILED");
+                "source on: %s\n",
+                direct ? "OK" : "FAILED");
 
-  // --- 2. A DRBG of your own as the random source ---
-  // Seed it while the entropy source is still enabled.
-  drbgLock = xSemaphoreCreateMutex();
-  mbedtls_entropy_init(&entropy);
-  mbedtls_ctr_drbg_init(&drbg);
-  int ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
-                                  (const unsigned char *)"mlkem-esp32", 11);
+  // --- 2. A random source of your own ---
+  // From here on, key generation and encapsulation draw from guardedSource,
+  // for the three parameter sets. Register a source before other tasks
+  // start using the library, and keep what its context points to alive:
+  // entropySourceOn is static. mlkem::setRandomSource(nullptr) goes back to
+  // the default source.
+  mlkem::setRandomSource(guardedSource, (void *)&entropySourceOn);
+  bool guarded = roundTrip();
+  Serial.printf("2. The same through the registered source, entropy source "
+                "on: %s\n",
+                guarded ? "OK" : "FAILED");
+
+  // The sketch is done with random numbers, or is about to start Wi-Fi or
+  // to use the ADC: the flag first, then the entropy source.
+  entropySourceOn = false;
   bootloader_random_disable();
 
-  if (drbgLock == NULL || ret != 0) {
-    Serial.printf("2. Could not set up the DRBG (mbedTLS error %d)\n", ret);
-  } else {
-    // From here on, key generation and encapsulation draw from the DRBG,
-    // for the three parameter sets. Register a source before other tasks
-    // start using the library, and keep what it points to alive: drbg and
-    // drbgLock are static.
-    mlkem::setRandomSource(drbgSource, &drbg);
-    Serial.printf("2. Key pair and shared secret with a registered CTR-DRBG, "
-                  "entropy source off: %s\n",
-                  roundTrip() ? "OK" : "FAILED");
-  }
+  // --- 3. With the entropy source off, the registered source refuses ---
+  memset(pk, 0xA5, sizeof(pk));
+  memset(sk, 0xA5, sizeof(sk));
+  int ret = MLKEM768::generateKeypair(pk, sk);
+  bool refused = ret == MLK_ERR_RNG_FAIL && allZero(pk, sizeof(pk)) &&
+                 allZero(sk, sizeof(sk));
+  Serial.printf("3. Key generation with the entropy source off: %s\n",
+                refused ? "refused with MLK_ERR_RNG_FAIL, and no key was "
+                          "written"
+                        : "NOT refused");
+  MLKEM768::secureZero(sk, sizeof(sk));
 
-  Serial.println("Done.");
+  verdict = direct && guarded && refused
+                ? "Done: the three steps behaved as described."
+                : "FAILED: a step did not behave as described.";
+  Serial.println(verdict);
 }
 
 void loop() {
   delay(5000);
-  Serial.println("Done.");
+  Serial.println(verdict);
 }

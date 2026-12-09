@@ -27,14 +27,18 @@ a real board: do not use it yet.** What the repository holds today:
   encryption is enabled, and erasing a key does not overwrite the flash
   that held it;
 - six example sketches, listed below. They compile for ESP32, ESP32-S3 and
-  ESP32-C3 with version 3.3 of the Arduino core, the only one tried so far;
+  ESP32-C3 with the three generations of the Arduino core for the ESP32 that
+  are in use: 2.0.17, 3.3 and 4.0.0;
 - tests that run on a PC: mlkem-native's own tests of the core, the official
   NIST and Wycheproof test vectors, and tests of the API, of its failure
   paths, of its use from several threads and of the key storage, against a
   stand-in for NVS;
 - the firmware of the tests that need a board, which so far has only been
   compiled, and a test of the package that the Arduino IDE and PlatformIO
-  install.
+  install;
+- continuous integration, which runs all of the above on every push, and
+  the scripts with which it publishes a release. They have been tested
+  against a stand-in for GitHub, and have published nothing yet.
 
 Still to come before version 0.1.0: the tests on real boards. `CHANGELOG.md`
 follows the progress.
@@ -45,9 +49,9 @@ follows the progress.
 | --- | --- |
 | `mlkem_simple` | The three steps with ML-KEM-768: key pair, encapsulation, decapsulation. |
 | `mlkem_demo_arduino` | The same in a task of its own, with the time and the memory each step takes, and what the library answers to a tampered ciphertext, an invalid public key, a damaged secret key and a wrong length. |
-| `mlkem_encrypt_message` | A message encrypted for the holder of a key pair: the shared secret goes through HKDF-SHA256 and the message is encrypted with AES-256-GCM. |
+| `mlkem_encrypt_message` | A message encrypted for the holder of a key pair: the shared secret goes through HKDF-SHA256 and the message is encrypted with AES-256-GCM, both with the Mbed TLS of the core. |
 | `mlkem_nvs_storage` | A key pair that is created on the first start and loaded from NVS on the following ones. |
-| `mlkem_random_source` | Where the random numbers come from: the hardware generator with its entropy source, and a generator of the program's own (CTR-DRBG) registered with `mlkem::setRandomSource()`. |
+| `mlkem_random_source` | Where the random numbers come from: the hardware generator with its entropy source, a source of the program's own registered with `mlkem::setRandomSource()`, and what the library does when the source fails. |
 | `mlkem_test_vectors` | A self-test that runs on the board: mlkem-native's known-answer test for the three parameter sets, whose output must have the SHA-256 that mlkem-native publishes, and 51 of the NIST ACVP cases. |
 
 A key is only as unpredictable as the random numbers it is made from. The
@@ -55,13 +59,20 @@ library does not turn the radio or any entropy source on: with Wi-Fi and
 Bluetooth off, a sketch must call `bootloader_random_enable()` before it
 generates a key pair or encapsulates, as every example does.
 
+The examples need nothing but the core. Mbed TLS, which `mlkem_encrypt_message`
+uses for HMAC and AES-GCM, is part of it, but each generation of the core
+brings a different one: versions 2 and 3 offer `mbedtls/md.h` and
+`mbedtls/gcm.h`, and version 4, in the core 4.0, only the PSA Crypto API.
+`symmetric.cpp`, next to that sketch, holds both forms.
+
 ## Tests
 
 ```
 test/host/run.sh
 ```
 
-Needs Linux, a C compiler, a C++ compiler, binutils and Python 3. It checks
+Needs Linux, a C compiler, a C++ compiler, binutils, Python 3, git and zip.
+It checks
 that the vendored code is untouched and that the sanitizers of the toolchain
 do stop a faulty program, and then, under AddressSanitizer and
 UndefinedBehaviorSanitizer:
@@ -107,6 +118,12 @@ UndefinedBehaviorSanitizer:
 - checks the symbols of the library: the code shared by the three parameter
   sets exists once, every global symbol has the library's prefix, and the
   generic `randombytes()` is neither defined nor called;
+- runs the scripts that publish a release, against repositories made on the
+  spot and a stand-in for the GitHub CLI (`test/release/run.sh`): what is
+  published and when, the notes, the ZIP compared with the one of a clean
+  checkout, and every call to GitHub made to fail in turn, to see that no
+  failure leaves a tag without its complete release and that the next run
+  completes it;
 - repeats the tests that depend on how the library is compiled with the
   working memory on the stack (`MLKEM_ESP32_USE_STACK`), and again as a
   32-bit program, where pointers and `size_t` have the size they have on an
@@ -132,19 +149,28 @@ with no network access once the pinned files are in place.
 ### Firmware and package
 
 ```
+scripts/check_version.sh
 scripts/check_examples.sh
+scripts/lint.sh
 test/build_firmware.sh
 test/package/run.sh
 ```
 
-The first only reads the sources. The other two need PlatformIO, and the
-last one also arduino-cli, each with its ESP32 platform; they compile, and
-nothing is flashed.
+The first three only read the sources. The other two need PlatformIO, and
+the last one also arduino-cli, each with its ESP32 platform; they compile,
+and nothing is flashed.
 
+- `scripts/check_version.sh` checks that the version is the same in
+  `library.properties` and `library.json`, that the sections of
+  `CHANGELOG.md` are in order, and that every document names the release of
+  mlkem-native that is vendored.
 - `scripts/check_examples.sh` reads the examples: none may include a file
   from outside the package or an internal header of the library, and each
   one that generates a key pair or encapsulates must turn an entropy source
   on in the first statement of `setup()`.
+- `scripts/lint.sh` checks the scripts themselves: the syntax of the shell
+  scripts, what [ShellCheck](https://www.shellcheck.net) finds in them, and
+  that the Python files compile.
 - `test/build_firmware.sh` builds, with PlatformIO and for ESP32, ESP32-S3
   and ESP32-C3, the six examples and the firmware of the tests that run on a
   board: `test/build_variants` (the three parameter sets in one program, in
@@ -153,13 +179,52 @@ nothing is flashed.
   `reboots.py`, which resets the board in the middle of a save) and
   `test/coexist_mldsa` (this library and
   [mldsa-esp32](https://github.com/NeuraiProject/mldsa-esp32) in one
-  program). A warning in a file of this repository is a failure.
+  program). A warning in a file of this repository is a failure. It builds
+  with the `espressif32` platform that PlatformIO has installed, and
+  `--core` names the Arduino core that the build must have used.
 - `test/package/run.sh` builds the release ZIP with `scripts/package.sh`,
   twice, and the two must be the same file; installs it with arduino-cli
   into an empty sketchbook, as the Arduino IDE does with "Add .ZIP Library",
   and compiles the six examples from the installed copy for the three chips;
   and does the same with the package that PlatformIO builds, for two of the
   examples.
+
+The firmware has been built with PlatformIO, and the examples of the
+installed ZIP with arduino-cli, for three versions of the Arduino core for
+the ESP32: 2.0.17, 3.3.12 and 4.0.0, which versions 6.13.0, 8.0.0 and 9.0.0
+of PlatformIO's `espressif32` platform carry.
+
+## Continuous integration and releases
+
+`.github/workflows/ci.yml` runs on every push to `main` and on every pull
+request: the host tests, with the 32-bit pass required; the firmware builds
+and the package test, for each of the three cores above; and the three
+checks of the sources. It runs the scripts above, and adds only what a
+script cannot do for itself: installing the tools.
+
+A release is made by CI, not by hand, and nobody pushes a tag:
+
+1. `library.properties` and `library.json` carry the version, `X.Y.Z`, and
+   while it is being worked on the first section of `CHANGELOG.md` is
+   `## Unreleased`.
+2. To release it, that title becomes `## X.Y.Z - YYYY-MM-DD` in a commit
+   pushed to `main`.
+3. When every test of that push has passed, `scripts/release.sh` builds the
+   ZIP and `SHA256SUMS` from the commit, creates the release as a draft,
+   uploads the two files, downloads them again and compares them, and only
+   then publishes the draft, which is when GitHub creates the tag `vX.Y.Z`.
+   The notes are that section of the changelog, the commits since the
+   previous release and the revision of mlkem-native.
+4. The next commit raises the version in both manifests and starts a new
+   `## Unreleased` section.
+
+The script looks at what exists and takes the release to its complete
+state, so a run that fails half way is repaired by running the job again. A
+push that changes nothing of this publishes nothing.
+
+The ZIP of a release is the file that `scripts/package.sh` writes in a clean
+checkout of its tag, byte for byte, so anybody can build it again and
+compare it with `SHA256SUMS`.
 
 ## Upstream code
 

@@ -1,0 +1,236 @@
+# Tests on every push and pull request, and the release when a push to main
+# says that one is due.
+#
+# Every job runs a script of the repository that can be run by hand in the
+# same way; what the scripts check is written at the top of each one.
+#
+#   host      test/host/run.sh, with the 32-bit step required, and the
+#             vendored files compared with mlkem-native on GitHub
+#   firmware  test/build_firmware.sh for each board and each generation of
+#             the Arduino core for the ESP32, with PlatformIO
+#   arduino   test/package/run.sh --only arduino: the ZIP of a release,
+#             installed with arduino-cli, and its examples compiled, for
+#             each generation of the core
+#   package   test/package/run.sh --only platformio: the PlatformIO package,
+#             installed in an empty project
+#   lint      versions, examples and scripts; arduino-lint
+#   release   scripts/release.sh, only for a push to main and only when the
+#             five jobs above have passed
+#
+# Actions are named by the commit of a release, with the release next to it:
+# a tag can be moved to other code, a commit cannot.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# What the token of a job may do. Only the release job asks for more.
+permissions:
+  contents: read
+
+env:
+  PLATFORMIO_SETTING_ENABLE_TELEMETRY: "no"
+  ARDUINO_UPDATER_ENABLE_NOTIFICATION: "false"
+  # The version of PlatformIO Core that every job installs.
+  PLATFORMIO_VERSION: "6.2.0"
+
+jobs:
+  host:
+    name: Host tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the 32-bit libraries of the compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib g++-multilib
+      - name: Keep the pinned test vectors between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test/.cache
+          key: pinned-${{ hashFiles('scripts/pinned.sha256') }}
+      - name: Host tests
+        run: test/host/run.sh
+        env:
+          MLKEM_REQUIRE_32BIT: "1"
+          MLKEM_REQUIRE_GH: "1"
+      - name: Vendored files against mlkem-native on GitHub
+        run: scripts/check_upstream.sh --online
+
+  firmware:
+    name: Firmware (${{ matrix.board }}, core ${{ matrix.core }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [esp32dev, esp32-s3-devkitc-1, esp32-c3-devkitm-1]
+        core: ["2.0.17", "3.3.12", "4.0.0"]
+        # The espressif32 platform of PlatformIO that carries each core.
+        include:
+          - core: "2.0.17"
+            platform: platformio/espressif32@6.13.0
+          - core: "3.3.12"
+            platform: platformio/espressif32@8.0.0
+          - core: "4.0.0"
+            platform: platformio/espressif32@9.0.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install PlatformIO
+        run: pip install "platformio==$PLATFORMIO_VERSION"
+      # The platform and its toolchains, not the build cache: every run
+      # compiles everything, or a warning could hide in an object that was
+      # not built again.
+      - name: Keep the platform and its toolchains between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.platformio/platforms
+            ~/.platformio/packages
+          key: platformio-${{ env.PLATFORMIO_VERSION }}-core-${{ matrix.core }}-${{ matrix.board }}
+      - name: Install the platform
+        run: pio pkg install --global --platform "$PLATFORM"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+      - name: Build the test projects and the examples
+        run: test/build_firmware.sh --core "$CORE" "$BOARD"
+        env:
+          CORE: ${{ matrix.core }}
+          BOARD: ${{ matrix.board }}
+
+  arduino:
+    name: Arduino ZIP (core ${{ matrix.core }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        core: ["2.0.17", "3.3.12", "4.0.0"]
+    env:
+      # The index of Espressif: the one of Arduino gets each core later.
+      ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: arduino/setup-arduino-cli@5047b2b7ae5084109726aeb5a7ff627a2019cf1d # v2.1.0
+        with:
+          version: "1.5.0"
+      # On Linux this core runs esptool as a Python script when it compiles,
+      # and the script imports the serial module. The later cores bring
+      # esptool as a program.
+      - name: Install pyserial, which the core 2.0.17 needs to compile
+        if: matrix.core == '2.0.17'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-serial
+      - name: Install the Arduino core for the ESP32
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install "esp32:esp32@$CORE"
+          # The archives it was unpacked from: several gigabytes.
+          rm -rf ~/.arduino15/staging
+        env:
+          CORE: ${{ matrix.core }}
+      - name: Install the ZIP and compile its examples
+        run: test/package/run.sh --only arduino --core "$CORE"
+        env:
+          CORE: ${{ matrix.core }}
+
+  package:
+    name: PlatformIO package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install PlatformIO
+        run: pip install "platformio==$PLATFORMIO_VERSION"
+      # The same files as the firmware job for esp32dev and this core.
+      - name: Keep the platform and its toolchains between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.platformio/platforms
+            ~/.platformio/packages
+          key: platformio-${{ env.PLATFORMIO_VERSION }}-core-4.0.0-esp32dev
+      - name: Install the platform
+        run: pio pkg install --global --platform platformio/espressif32@9.0.0
+      - name: Install the package and compile two of its examples
+        run: test/package/run.sh --only platformio --core 4.0.0
+
+  lint:
+    name: Versions, examples and scripts
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The version is the same wherever it is written
+        run: scripts/check_version.sh
+      - name: The examples include only what is public and turn an entropy source on
+        run: |
+          scripts/check_examples.sh
+          scripts/check_examples.sh --self-test
+      - name: The scripts
+        run: scripts/lint.sh
+        env:
+          MLKEM_REQUIRE_SHELLCHECK: "1"
+      # "submit" holds the library to what the Library Manager of Arduino
+      # asks of a new one. Once the library is in its index, this is "update".
+      - name: arduino-lint
+        uses: arduino/arduino-lint-action@72878fd90f70440e05c0e0cdd17a9124ddab2b54 # v3.0.0
+        with:
+          project-type: library
+          library-manager: submit
+          compliance: specification
+
+  release:
+    name: Release
+    # Not in a fork, which would publish the releases of this repository
+    # again as its own.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'NeuraiProject/mlkem-esp32'
+    needs: [host, firmware, arduino, package, lint]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    # One at a time: a second one waits for the first to end.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      # The whole history and the tags: the notes list the commits since
+      # the previous release. The credentials stay, for git to read the
+      # tags and the branch of the remote.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: true
+      - name: Publish the release, if one is due
+        run: scripts/release.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
