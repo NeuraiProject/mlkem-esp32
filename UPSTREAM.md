@@ -49,6 +49,8 @@ port's, or if `test/upstream/` holds a file that is not vendored. With
 | `test/host/vectors.cpp`, `scripts/gen_acvp_vectors.py`, `scripts/gen_wycheproof_vectors.py` | The official test vectors through the API of the port. They follow upstream's `test/acvp/` and `test/wycheproof/`, which are not vendored: see below. |
 | `test/host/alloc_fault.cpp`, `test/host/rng_fault.cpp` | Allocation and randomness failures through the API of the port, after upstream's `test/src/test_alloc.c` and `test/src/test_rng_fail.c`, which are not vendored either. |
 | `test/host/mock/`, `test/host/nvs_test.cpp` | Stand-ins for the `Preferences` library of the Arduino core and for the ESP32 heap, and the tests of the NVS classes on a PC. |
+| `examples/mlkem_test_vectors/kat.cpp`, `scripts/gen_kat_header.py`, `test/host/example_kat.cpp` | Upstream's known-answer test for a sketch, through the API of the port. The procedure is the one of upstream's `test/src/gen_KAT.c`: see below. |
+| `examples/mlkem_test_vectors/acvp.cpp`, `scripts/gen_acvp_vectors.py --subset` | 51 of the NIST ACVP cases for the same sketch, run and judged as `test/host/vectors.cpp` does. |
 
 ### Changes to the configuration
 
@@ -112,7 +114,7 @@ host test:
 | `mlk_zeroize()`, from the internal header `verify.h` | `src/mlkem_esp32.c`, to wipe outputs and for `mlkem_esp32_secure_zero()` | The build |
 | `MLK_DEFAULT_ALIGN` and `MLK_ALIGN_UP()`, from `sys.h` | The counters of `src/esp32/mlkem_esp32_alloc.c` | The build |
 | A block is freed with the size it was asked with | The same counters | `test/host/alloc_host.c` aborts |
-| Key generation asks the random source for 64 bytes in one call, and encapsulation for 32 | The port has no encapsulation with fixed randomness: a test that must supply the randomness of a test vector registers a random source that returns it | The API contract test; `test/host/vectors.cpp`, whose random source fails any other request |
+| Key generation asks the random source for 64 bytes in one call, and encapsulation for 32 | The port has no encapsulation with fixed randomness: a test that must supply the randomness of a test vector registers a random source that returns it. The self-test sketch does the same on the board | The API contract test; `test/host/vectors.cpp` and `examples/mlkem_test_vectors/test_random.cpp`, whose random sources fail any other request |
 | `MLK_TOTAL_ALLOC_<level>_{KEYPAIR,ENCAPS,DECAPS}`, from `mlkem_native.h`, are the most bytes each operation has on request at once | The figures the documentation gives for the heap an operation needs | `test/host/alloc_fault.cpp` requires the equality, as upstream's `test_alloc.c` does |
 
 The position of the public key inside a secret key, which
@@ -149,6 +151,32 @@ and does not fit a multi-level build.
 
 The known-answer test is `gen_KAT.c`: the SHA-256 of its output must be the
 `kat-sha256` that `META.yml` gives for each parameter set.
+
+### The known-answer test in the example sketch
+
+`examples/mlkem_test_vectors` runs the same test on a board. It cannot use
+`gen_KAT.c` itself: that file includes its headers by paths of the
+mlkem-native repository, prints with `printf`, keeps keys and ciphertext in
+local variables (6304 bytes for ML-KEM-1024), and derives its randomness
+with the SHAKE-256 of the core, which is internal. And `test/upstream/` is
+not part of the package a user installs.
+
+The sketch has a routine of its own instead, `kat.cpp`, that uses only the
+classes of the port, so that it tests what a sketch calls. What it takes
+from `gen_KAT.c`:
+
+| From `gen_KAT.c` | In the sketch |
+| --- | --- |
+| The seed, and the number of iterations, `NTESTS_KAT` | `scripts/gen_kat_header.py` reads both from the vendored file; neither is typed in anywhere. |
+| `coins = SHAKE-256(seed)`, and in each iteration `coins = SHAKE-256(coins)`, 96 bytes: 64 for the key generation and 32 for the encapsulation | The same script computes the 100 values, which are the same for the three parameter sets, into `kat_data.h`. It stops if the lines of `gen_KAT.c` that derive and use `coins` are not the ones it knows. |
+| `keypair_derand(coins)`, `enc_derand(coins + 64)`, `dec` | `generateKeypairFromSeed()` with the first 64 bytes; `encapsulate()` with a random source, registered for the length of the test, that returns the other 32; `decapsulate()`. |
+| The output: `pk`, `sk`, `ct` and `ss` of each iteration as `name = <hexadecimal>` and a line feed | The same text, byte for byte, handed in pieces to a function that hashes it. |
+| The SHA-256 of that text must be the `kat-sha256` of `META.yml` | The three hashes are copied from the vendored `META.yml` into `kat_data.h`. |
+
+`test/host/run.sh` builds that routine from the files of the sketch and
+compares its text with the output of `gen_KAT.c`, byte by byte, for the three
+parameter sets. It also checks that `kat_data.h` is what the script writes
+today.
 
 ## How the official test vectors are run
 
@@ -199,8 +227,12 @@ byte for byte, at both commits.
    `MLK_TOTAL_ALLOC_*` constant, must be followed in `test/host/vectors.cpp`,
    the two generators, `test/host/alloc_fault.cpp` and
    `test/host/rng_fault.cpp`.
-4. `test/host/run.sh`.
-5. Update the table at the top of this file, the version of mlkem-native
+4. `scripts/gen_kat_header.py`, which writes `kat_data.h` again from the new
+   `gen_KAT.c` and `META.yml`. If it stops because the procedure of
+   `gen_KAT.c` has changed, `examples/mlkem_test_vectors/kat.cpp` and the
+   script must follow it first.
+5. `test/host/run.sh`.
+6. Update the table at the top of this file, the version of mlkem-native
    named in `README.md`, `library.json` and `library.properties`, and
    `CHANGELOG.md`.
 
@@ -208,4 +240,7 @@ The revisions of the test vectors and of kyber-py are updated apart from
 upstream: change them in `scripts/pinned.py`, run `scripts/pinned.py
 --record`, review what changed in `scripts/pinned.sha256`, and bring the
 expected numbers of cases and calls in the two generators and in
-`test/host/vectors.cpp` up to date. The tests fail until they agree.
+`test/host/vectors.cpp` up to date, then write the header of the sketch
+again with `scripts/gen_acvp_vectors.py --subset --out
+examples/mlkem_test_vectors/acvp_vectors.h` and bring the numbers in
+`test/host/example_kat.cpp` up to date. The tests fail until they agree.

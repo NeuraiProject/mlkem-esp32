@@ -24,6 +24,10 @@ What a case asks for is its kind:
 `valid` is what the source expects: for a check, the verdict; for the other
 kinds, whether the operation must succeed. Expected outputs of a case that
 must fail mean nothing.
+
+A header may carry a part of the cases of its source. Each group still says
+how many cases it has in the source, so that whoever runs the table can tell
+how much of the source it ran.
 """
 
 import sys
@@ -53,7 +57,7 @@ typedef struct {
   const char *name;   /* the group in that file */
   int level;          /* 512, 768 or 1024; 0 if not understood */
   vector_kind_t kind;
-  unsigned cases;     /* cases this group has in the file */
+  unsigned cases;     /* cases this group has in the file of the source */
   const char *reason; /* VECTOR_UNSUPPORTED: why; otherwise NULL */
 } vector_group_t;
 
@@ -81,6 +85,7 @@ class Case:
         self.id = tc_id
         self.valid = valid
         self.fields = fields
+        self.note = None  # a comment for the header, next to the case
 
 
 class Group:
@@ -92,6 +97,10 @@ class Group:
         self.kind = kind
         self.reason = reason
         self.cases = []
+        self.total = None  # cases in the source, when not all are in `cases`
+
+    def source_cases(self):
+        return len(self.cases) if self.total is None else self.total
 
 
 def hex_field(value, where):
@@ -149,7 +158,7 @@ def render(prefix, title, generator, source_lines, groups):
            f"static const vector_group_t {prefix}_groups[{upper}_GROUPS] = {{"]
     for group in groups:
         out.append(f"  {{{literal(group.file)}, {literal(group.name)}, "
-                   f"{group.level}, VECTOR_{group.kind}, {len(group.cases)}, "
+                   f"{group.level}, VECTOR_{group.kind}, {group.source_cases()}, "
                    f"{literal(group.reason)}}},")
     out += ["};", "",
             f"static const vector_case_t {prefix}_cases[{upper}_CASES] = {{"]
@@ -158,6 +167,8 @@ def render(prefix, title, generator, source_lines, groups):
         for case in group.cases:
             values = ", ".join(literal(case.fields.get(field))
                                for field in FIELDS)
+            if case.note:
+                out.append(f"  /* tcId {case.id}: {case.note} */")
             out.append(f"  {{{index}, {case.id}, {1 if case.valid else 0}, "
                        f"{values}}},")
     out += ["};", "", f"#endif /* {upper}_VECTORS_H */", ""]

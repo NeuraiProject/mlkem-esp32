@@ -39,15 +39,24 @@
 #                    erase cut off at each of its storage operations, what
 #                    loads compared byte by byte; damaged records; storage,
 #                    memory and randomness failing
-#  12. interop       against kyber-py, an independent implementation: keys
+#  12. example KAT   the self-test of the sketch examples/mlkem_test_vectors,
+#                    built from the files of the sketch: the text of its
+#                    known-answer test must be the output of gen_KAT.c in
+#                    block A, byte by byte; its NIST ACVP cases must pass;
+#                    and the default random source must be back after it,
+#                    also when it ends half way. Its two generated headers
+#                    must be up to date, and copies of the sketch with one
+#                    bit of their data changed must fail
+#  13. interop       against kyber-py, an independent implementation: keys
 #                    made here and used there, and the reverse
-#  13. concurrency   two threads at once, under ThreadSanitizer
-#  14. symbols       the code shared by the parameter sets exists once, every
+#  14. concurrency   two threads at once, under ThreadSanitizer
+#  15. symbols       the code shared by the parameter sets exists once, every
 #                    symbol of the library has its prefix, and the generic
 #                    randombytes() is neither defined nor called
-#  15. stack build   blocks A and B and steps 4, 6, 8, 9 and 11 again with
-#                    the working memory on the stack (MLKEM_ESP32_USE_STACK)
-#  16. 32 bits       the same again as a 32-bit program (-m32): pointers and
+#  16. stack build   blocks A and B and steps 4, 6, 8, 9, 11 and 12 again
+#                    with the working memory on the stack
+#                    (MLKEM_ESP32_USE_STACK)
+#  17. 32 bits       the same again as a 32-bit program (-m32): pointers and
 #                    size_t of the size they have on an ESP32
 #
 #   test/host/run.sh [build-dir]
@@ -56,14 +65,14 @@
 # sha256sum, python3 and the usual POSIX tools. CC, CXX and PYTHON choose the
 # programs; CC and CXX may carry options.
 #
-# Network: only steps 7 and 12 use files from outside the repository, and
-# only scripts/pinned.py fetches them: the first time, into test/.cache,
+# Network: only steps 7, 12 and 13 use files from outside the repository,
+# and only scripts/pinned.py fetches them: the first time, into test/.cache,
 # which git ignores. Each file is pinned to a revision and checked against
 # scripts/pinned.sha256 on every run; a missing file or a wrong hash is a
 # failure, never a skipped test. MLKEM_PINNED_DIR names another directory
 # and MLKEM_PINNED_OFFLINE=1 forbids downloading.
 #
-# Step 16 needs the 32-bit libraries of the compiler, sanitizers included
+# Step 17 needs the 32-bit libraries of the compiler, sanitizers included
 # (gcc-multilib and g++-multilib on Debian and Ubuntu). It starts with the
 # pre-check of step 2, built for 32 bits. If that fails, the step is
 # announced as NOT EXECUTED and the rest still counts; with
@@ -337,6 +346,33 @@ run_nvs() {
   "$1/nvs_test" || fail "key storage in NVS"
 }
 
+# build_example_kat <dir> <options> <library objects> <directory of the sketch>
+# The self-test of a sketch directory, built from its own files; the
+# program is <dir>/example_kat.
+build_example_kat() {
+  mkdir -p "$1"
+  port_test example_kat "$1" "$2" "$3" \
+    "-I$4 $4/kat.cpp $4/acvp.cpp $4/test_random.cpp"
+}
+
+# example_kat <dir> <directory of block A>
+# Run <dir>/example_kat against the output of gen_KAT.c that block A left.
+example_kat() {
+  hashes=""
+  for level in 512 768 1024; do
+    hashes="$hashes $(sha256sum "$2/kat$level.txt" | cut -d' ' -f1)"
+  done
+  # shellcheck disable=SC2086
+  "$1/example_kat" "$2/kat512.txt" "$2/kat768.txt" "$2/kat1024.txt" $hashes
+}
+
+# run_example_kat <dir> <options> <library objects> <directory of block A>
+run_example_kat() {
+  step "example KAT"
+  build_example_kat "$1" "$2" "$3" "$root/examples/mlkem_test_vectors"
+  example_kat "$1" "$4" || fail "self-test of the example sketch"
+}
+
 # variant <dir> <options>
 # Everything that depends on how the library is compiled, again with
 # <options>. The test vectors must give the output of the first run, line
@@ -359,6 +395,7 @@ variant() {
   run_alloc_fault "$1/port" "$2" "$variant_lib"
   run_rng_fault "$1/port" "$2" "$variant_lib"
   run_nvs "$1/port" "$2" "$variant_lib"
+  run_example_kat "$1/port" "$2" "$variant_lib" "$1/blockA"
 }
 
 ################################ The run ###################################
@@ -515,6 +552,45 @@ for optimization in -O2 -Os; do
 done
 
 run_nvs "$out/port" "" "$lib"
+
+step "example KAT: generated headers"
+sketch="$root/examples/mlkem_test_vectors"
+"$python" -B "$root/scripts/gen_kat_header.py" --check ||
+  fail "kat_data.h of the example sketch"
+"$python" -B "$root/scripts/gen_acvp_vectors.py" --subset --check \
+  --out "$sketch/acvp_vectors.h" > "$out/port/acvp_subset.log" || {
+  cat "$out/port/acvp_subset.log"
+  fail "acvp_vectors.h of the example sketch"
+}
+tail -n 1 "$out/port/acvp_subset.log"
+
+run_example_kat "$out/port" "" "$lib" "$out/blockA"
+
+step "example KAT: wrong data is noticed"
+# A copy of the sketch for each change; the self-test built from it must
+# fail, and say what a board would see.
+#   wrong <what wrong_data.py changes> <what the self-test must print>
+wrong() {
+  copy="$out/example-wrong/$1"
+  rm -rf "$copy"
+  mkdir -p "$copy"
+  cp "$sketch"/* "$copy"
+  "$python" -B "$here/wrong_data.py" "$copy" "$1" > "$copy/changed.log" ||
+    fail "wrong_data.py $1"
+  build_example_kat "$copy/bin" "" "$lib" "$copy"
+  if example_kat "$copy/bin" "$out/blockA" > "$copy/run.log" 2>&1; then
+    fail "the self-test passes with wrong data ($1)"
+  fi
+  grep -qF "$2" "$copy/run.log" || {
+    cat "$copy/run.log"
+    fail "the self-test fails with wrong data ($1), but not as expected: $2"
+  }
+  echo "  [PASS] $(cat "$copy/changed.log"): $(grep -c '^  \[FAIL\]' "$copy/run.log") checks fail, among them: $2"
+}
+wrong coins "ML-KEM-512, known-answer test: the text is the output of gen_KAT.c, byte by byte (first difference at byte 5)"
+wrong sha256 "ML-KEM-768, known-answer test: the SHA-256 the sketch compares with is the SHA-256 of that output"
+wrong secret "tgId 4, ML-KEM-512, decapsulation, VAL, tcId 76: wrong shared secret"
+wrong key "tgId 1, ML-KEM-512, keyGen, AFT, tcId 1: wrong secret key"
 
 step "interoperability"
 port_test interop_tool "$out/port" "" "$lib"

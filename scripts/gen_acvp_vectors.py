@@ -26,16 +26,33 @@ group this script does not know is emitted as unsupported, with the reason,
 so that the test that runs the header reports its cases as omitted instead
 of never seeing them.
 
+With --subset the header carries a part of the cases, small enough for a
+sketch to hold in flash: from every group, the first case of each outcome.
+
+  keyGen, encapsulation       the first case
+  decapsulation               the first case whose ciphertext is accepted,
+                              and the first whose ciphertext is rejected
+  key checks                  the first valid key and the first invalid key
+
+The files do not say which ciphertexts are rejected. The script finds out
+from the expected shared secret: for a rejected ciphertext c, FIPS 203
+(Algorithm 18) returns K = J(z || c) = SHAKE-256(z || c, 32 bytes), where z
+is the last 32 bytes of the decapsulation key. A group that has both kinds
+of case and gives only one to the subset is an error.
+
 Usage:
   scripts/gen_acvp_vectors.py --out build/acvp_vectors.h
   scripts/gen_acvp_vectors.py --offline --out build/acvp_vectors.h
   scripts/gen_acvp_vectors.py --check --out build/acvp_vectors.h
+  scripts/gen_acvp_vectors.py --subset \
+      --out examples/mlkem_test_vectors/acvp_vectors.h
 
 The JSON files are downloaded once and checked on every run: see
 scripts/pinned.py, which also explains --dir and --offline.
 """
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -176,12 +193,58 @@ def read(base: Path):
     return groups, versions
 
 
+def outcome(group, case):
+    """What a case of the group expects, among the outcomes its group can
+    have; None for a group whose cases all expect the same."""
+    if group.kind in ("DECAPS", "SEED_DECAPS"):
+        if group.kind == "DECAPS":
+            z = bytes.fromhex(case.fields["sk"])[-32:]
+        else:
+            z = bytes.fromhex(case.fields["seed"])[32:]
+        ct = bytes.fromhex(case.fields["ct"])
+        rejection = hashlib.shake_256(z + ct).digest(32)
+        if rejection == bytes.fromhex(case.fields["ss"]):
+            return "ciphertext rejected: the shared secret is J(z || c)"
+        return "ciphertext accepted"
+    if group.kind in ("CHECK_PK", "CHECK_SK"):
+        return "valid key" if case.valid else "invalid key"
+    return None
+
+
+# Outcomes each kind of group must have in the pinned revision, and so in
+# the subset.
+OUTCOMES = {"KEYGEN": 1, "ENCAPS": 1, "SEED_DECAPS": 2, "DECAPS": 2,
+            "CHECK_PK": 2, "CHECK_SK": 2}
+
+
+def subset(groups):
+    """Keep, in every group, the first case of each outcome."""
+    for group in groups:
+        group.total = len(group.cases)
+        if group.kind == "UNSUPPORTED":
+            continue  # listed whole: its cases have no data
+        kept, seen = [], set()
+        for case in group.cases:
+            what = outcome(group, case)
+            if what not in seen:
+                seen.add(what)
+                case.note = what
+                kept.append(case)
+        if len(kept) != OUTCOMES[group.kind]:
+            raise fmt.FormatError(
+                f"{group.file}, {group.name}: {len(kept)} outcomes among its "
+                f"cases, expected {OUTCOMES[group.kind]}")
+        group.cases = kept
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, required=True, help="header to write")
     parser.add_argument("--check", action="store_true",
                         help="do not write: fail if --out is out of date")
+    parser.add_argument("--subset", action="store_true",
+                        help="from every group, the first case of each outcome")
     parser.add_argument("--dir", type=Path, help="cache directory of pinned.py")
     parser.add_argument("--offline", action="store_true", default=None,
                         help="do not download; a missing file is an error")
@@ -194,20 +257,31 @@ def main() -> int:
         total = sum(len(group.cases) for group in groups)
         if total != EXPECTED_CASES:
             raise fmt.FormatError(f"{total} cases, expected {EXPECTED_CASES}")
+        if args.subset:
+            subset(groups)
     except (pinned.PinnedError, fmt.FormatError, KeyError, ValueError) as error:
         print(f"FAILED: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
 
     title = f"NIST ACVP-Server, ML-KEM (FIPS 203), commit {source['revision']}"
-    text = fmt.render(
-        "acvp", title, Path(__file__).name,
-        ["Source:    https://github.com/usnistgov/ACVP-Server (gen-val/json-files)",
-         f"           commit {source['revision']}",
-         f"           {', '.join(versions)}",
-         "",
-         "A seed is d || z, in that order."],
-        groups)
+    lines = ["Source:    https://github.com/usnistgov/ACVP-Server (gen-val/json-files)",
+             f"           commit {source['revision']}",
+             f"           {', '.join(versions)}",
+             "",
+             "A seed is d || z, in that order."]
+    generator = Path(__file__).name
     print(f"{title}: {total} cases read in {len(groups)} groups")
+    if args.subset:
+        kept = sum(len(group.cases) for group in groups)
+        title += f", {kept} of its {total} cases"
+        generator += " --subset"
+        lines += ["",
+                  f"A subset: {kept} of the {total} cases. From every group, the first case",
+                  "of each outcome: for a decapsulation, a ciphertext that is accepted and",
+                  "one that is rejected; for a key check, a valid key and an invalid one.",
+                  "The host tests of the repository run all the cases."]
+        print(f"subset: {kept} cases")
+    text = fmt.render("acvp", title, generator, lines, groups)
     fmt.summary(groups)
     return fmt.write(args.out, text, args.check)
 

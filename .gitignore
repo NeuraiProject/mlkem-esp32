@@ -1,6 +1,9 @@
 # Temporary files
 tmp/
 
+# The release ZIP that scripts/package.sh builds
+dist/
+
 # Files the host tests download, pinned by scripts/pinned.py
 test/.cache/
 

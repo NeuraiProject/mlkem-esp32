@@ -26,13 +26,34 @@ a real board: do not use it yet.** What the repository holds today:
   the previous key pair or the new one. NVS is not encrypted unless NVS
   encryption is enabled, and erasing a key does not overwrite the flash
   that held it;
+- six example sketches, listed below. They compile for ESP32, ESP32-S3 and
+  ESP32-C3 with version 3.3 of the Arduino core, the only one tried so far;
 - tests that run on a PC: mlkem-native's own tests of the core, the official
   NIST and Wycheproof test vectors, and tests of the API, of its failure
   paths, of its use from several threads and of the key storage, against a
-  stand-in for NVS.
+  stand-in for NVS;
+- the firmware of the tests that need a board, which so far has only been
+  compiled, and a test of the package that the Arduino IDE and PlatformIO
+  install.
 
-Still to come before version 0.1.0: examples, and the tests on real boards.
-`CHANGELOG.md` follows the progress.
+Still to come before version 0.1.0: the tests on real boards. `CHANGELOG.md`
+follows the progress.
+
+## Examples
+
+| Sketch | What it shows |
+| --- | --- |
+| `mlkem_simple` | The three steps with ML-KEM-768: key pair, encapsulation, decapsulation. |
+| `mlkem_demo_arduino` | The same in a task of its own, with the time and the memory each step takes, and what the library answers to a tampered ciphertext, an invalid public key, a damaged secret key and a wrong length. |
+| `mlkem_encrypt_message` | A message encrypted for the holder of a key pair: the shared secret goes through HKDF-SHA256 and the message is encrypted with AES-256-GCM. |
+| `mlkem_nvs_storage` | A key pair that is created on the first start and loaded from NVS on the following ones. |
+| `mlkem_random_source` | Where the random numbers come from: the hardware generator with its entropy source, and a generator of the program's own (CTR-DRBG) registered with `mlkem::setRandomSource()`. |
+| `mlkem_test_vectors` | A self-test that runs on the board: mlkem-native's known-answer test for the three parameter sets, whose output must have the SHA-256 that mlkem-native publishes, and 51 of the NIST ACVP cases. |
+
+A key is only as unpredictable as the random numbers it is made from. The
+library does not turn the radio or any entropy source on: with Wi-Fi and
+Bluetooth off, a sketch must call `bootloader_random_enable()` before it
+generates a key pair or encapsulates, as every example does.
 
 ## Tests
 
@@ -73,6 +94,12 @@ UndefinedBehaviorSanitizer:
   and storage, memory and randomness are made to fail. A write to this
   stand-in either happens or does not: what a real ESP32 does when it is
   reset in the middle of a write is for the tests on the board;
+- builds the self-test of the `mlkem_test_vectors` sketch from the files of
+  the sketch and runs it: the text of its known-answer test must be the
+  output of mlkem-native's `gen_KAT.c`, byte by byte, for the three parameter
+  sets; its NIST ACVP cases must pass; the random source of the program must
+  be back in place when it ends, also when it ends half way; and copies of
+  the sketch with one bit of their data changed must fail;
 - exchanges keys, ciphertexts and shared secrets in both directions with
   [kyber-py](https://github.com/GiacomoPope/kyber-py), an independent
   implementation of ML-KEM;
@@ -101,6 +128,38 @@ them it is announced as not executed and the rest still counts; with
 
 `test/host/clean_copy.sh` runs the same from a clean copy of the repository,
 with no network access once the pinned files are in place.
+
+### Firmware and package
+
+```
+scripts/check_examples.sh
+test/build_firmware.sh
+test/package/run.sh
+```
+
+The first only reads the sources. The other two need PlatformIO, and the
+last one also arduino-cli, each with its ESP32 platform; they compile, and
+nothing is flashed.
+
+- `scripts/check_examples.sh` reads the examples: none may include a file
+  from outside the package or an internal header of the library, and each
+  one that generates a key pair or encapsulates must turn an entropy source
+  on in the first statement of `setup()`.
+- `test/build_firmware.sh` builds, with PlatformIO and for ESP32, ESP32-S3
+  and ESP32-C3, the six examples and the firmware of the tests that run on a
+  board: `test/build_variants` (the three parameter sets in one program, in
+  one task and in two at once), `test/bench_device` (time, stack and heap of
+  each operation), `test/nvs_device` (the key storage on real flash, with
+  `reboots.py`, which resets the board in the middle of a save) and
+  `test/coexist_mldsa` (this library and
+  [mldsa-esp32](https://github.com/NeuraiProject/mldsa-esp32) in one
+  program). A warning in a file of this repository is a failure.
+- `test/package/run.sh` builds the release ZIP with `scripts/package.sh`,
+  twice, and the two must be the same file; installs it with arduino-cli
+  into an empty sketchbook, as the Arduino IDE does with "Add .ZIP Library",
+  and compiles the six examples from the installed copy for the three chips;
+  and does the same with the package that PlatformIO builds, for two of the
+  examples.
 
 ## Upstream code
 

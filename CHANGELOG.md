@@ -73,3 +73,41 @@ nothing has been tested on a real board yet.
   library and for the ESP32 heap: every save and erase cut off at each of
   its storage operations, damaged records, and failures of storage, memory
   and randomness.
+- Six example sketches: `mlkem_simple`, `mlkem_demo_arduino`,
+  `mlkem_encrypt_message` (HKDF-SHA256 and AES-256-GCM on the shared
+  secret), `mlkem_nvs_storage`, `mlkem_random_source` (the entropy source of
+  the hardware generator, and a CTR-DRBG registered as the random source)
+  and `mlkem_test_vectors`. Every one turns the entropy source on with
+  `bootloader_random_enable()` before anything else.
+- `mlkem_test_vectors`, a self-test that runs on the board through the
+  public API. It follows the procedure of mlkem-native's known-answer test,
+  `gen_KAT.c`, for the three parameter sets, and the SHA-256 of the text it
+  produces must be the one mlkem-native publishes; and it runs 51 of the 501
+  NIST ACVP cases, the first of each outcome in each of the 30 groups.
+  `scripts/gen_kat_header.py` and `scripts/gen_acvp_vectors.py --subset`
+  generate its two data headers.
+- A host test of that self-test, built from the files of the sketch: its
+  text is compared byte by byte with the output of `gen_KAT.c`, it is made
+  to stop at every point where it can fail, and copies with one bit of
+  their data changed must fail.
+- Firmware for the tests on a board, compiled but not yet run:
+  `test/build_variants`, `test/bench_device`, `test/nvs_device` with
+  `reboots.py`, which resets the board in the middle of a save and checks
+  what loads afterwards, and `test/coexist_mldsa`, which uses this library
+  and mldsa-esp32 in one program. `test/build_firmware.sh` builds them and
+  the examples for ESP32, ESP32-S3 and ESP32-C3, and fails on a warning in a
+  file of this repository.
+- `scripts/package.sh` builds the release ZIP for "Add .ZIP Library" of the
+  Arduino IDE, the same bytes every time, with its `SHA256SUMS`.
+  `test/package/run.sh` installs that ZIP with arduino-cli into an empty
+  sketchbook and the PlatformIO package into an empty project, and compiles
+  the examples from the installed copies.
+- `scripts/check_examples.sh`: no example includes a file from outside the
+  package or an internal header, and every example that draws random
+  numbers turns an entropy source on first.
+
+### Changed
+
+- The PlatformIO package holds the same files as the ZIP. `library.json`
+  now lists what is exported; before, it listed what was left out, and
+  `.gitignore` and `UPSTREAM.sha256` got in.
