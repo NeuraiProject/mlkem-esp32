@@ -33,6 +33,10 @@ src/MLKEM.h
 src/MLKEM512.h
 src/MLKEM768.h
 src/MLKEM1024.h
+src/MLKEM_NVS.h
+src/MLKEM512_NVS.h
+src/MLKEM768_NVS.h
+src/MLKEM1024_NVS.h
 "
 
 work=$(mktemp -d)

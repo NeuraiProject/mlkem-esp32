@@ -43,10 +43,12 @@ port's, or if `test/upstream/` holds a file that is not vendored. With
 | `src/mlkem_esp32.h`, `src/mlkem_esp32.c` | The C API of the port, the random source and secure wiping. |
 | `src/esp32/mlkem_esp32_rng.c`, `src/esp32/mlkem_esp32_alloc.c` | The parts that need the ESP32 SDK: the hardware random generator and the heap. |
 | `src/MLKEM.h`, `src/MLKEM512.h`, `src/MLKEM768.h`, `src/MLKEM1024.h` | The C++ classes. |
+| `src/MLKEM_NVS.h`, `src/MLKEM512_NVS.h`, `src/MLKEM768_NVS.h`, `src/MLKEM1024_NVS.h` | Key storage in NVS, on top of the C++ classes. What is stored and how it is checked follows upstream: see below. |
 | `test/host/adapters/` | What upstream's tests need to run against this library on a PC. |
 | `test/host/rng_host.c`, `test/host/alloc_host.c` | Stand-ins for `src/esp32/` in the tests of the port on a PC. |
 | `test/host/vectors.cpp`, `scripts/gen_acvp_vectors.py`, `scripts/gen_wycheproof_vectors.py` | The official test vectors through the API of the port. They follow upstream's `test/acvp/` and `test/wycheproof/`, which are not vendored: see below. |
 | `test/host/alloc_fault.cpp`, `test/host/rng_fault.cpp` | Allocation and randomness failures through the API of the port, after upstream's `test/src/test_alloc.c` and `test/src/test_rng_fail.c`, which are not vendored either. |
+| `test/host/mock/`, `test/host/nvs_test.cpp` | Stand-ins for the `Preferences` library of the Arduino core and for the ESP32 heap, and the tests of the NVS classes on a PC. |
 
 ### Changes to the configuration
 
@@ -73,7 +75,9 @@ Everything else is as upstream ships it. In particular:
   implementations that support a single active Keccak computation, such as
   some hardware accelerators, and says to enable it only when necessary.
 - `MLK_CONFIG_KEYGEN_PCT`, the pairwise consistency test that FIPS 140-3
-  asks of validated modules, is off.
+  asks of validated modules, is off. The NVS classes make the same test, on
+  a key pair that comes from outside, before they store it: see "Key storage
+  in NVS" below.
 - The default `mlk_zeroize()` and the default value barrier are used. With
   GCC, which is what the ESP32 toolchains are, both rely on an empty inline
   assembly statement.
@@ -114,6 +118,20 @@ host test:
 The position of the public key inside a secret key, which
 `public_key_from_secret_key` uses, comes from FIPS 203 (Algorithm 16), not
 from upstream's code.
+
+### Key storage in NVS
+
+The NVS classes (`src/MLKEM_NVS.h`) belong to the port and use the library
+only through its C++ classes. The record, the CRC and the handling of NVS
+are the port's own. What is stored, and what is checked, is taken from
+upstream:
+
+| In the NVS classes | From upstream |
+| --- | --- |
+| A key pair made here is stored as its 64-byte seed, and `generateAndSave()` asks the random source for those 64 bytes in one request | `mlk_kem_keypair` in `kem.c`: one request of 64 bytes, handed to `keypair_derand` as its `coins`, `d` followed by `z`. It is the seed format of the NIST and Wycheproof vectors. |
+| A secret key that is loaded passes the hash check before it is given out | `mlk_kem_check_sk`, which is the check `dec` makes (FIPS 203, section 7.3). |
+| That check does not cover `z`, the last 32 bytes of a secret key, so `z` is protected in storage by the CRC of the record alone, and the tests compare whole secret keys byte by byte | `mlk_kem_check_sk` compares the hash of the public key and nothing else. |
+| `saveKeypair()` stores a pair only if a secret encapsulated with the public key is recovered with the secret key | `mlk_check_pct` in `kem.c`, upstream's pairwise consistency test (FIPS 203, section 7.1): `enc`, then `dec`, then a comparison of the two secrets. |
 
 ## How upstream's tests are run
 

@@ -16,9 +16,9 @@
 #   4. smoke         round trips through the three wrapper classes and
 #                    through the C API of the port
 #   5. link checks   each parameter set alone and the three together, through
-#                    both interfaces; the linker must keep the parameter sets
-#                    the program uses and no other. Built like firmware,
-#                    without sanitizers
+#                    both interfaces and through the NVS classes; the linker
+#                    must keep the parameter sets the program uses and no
+#                    other. Built like firmware, without sanitizers
 #   6. API contract  what mlkem_esp32.h promises, through both interfaces:
 #                    lengths checked before the core is entered, outputs zero
 #                    after every error, implicit rejection
@@ -34,15 +34,20 @@
 #   9. rng faults    every request for randomness made to fail in turn
 #  10. random source registration and replacement of the source; and the
 #                    machine code of a wipe done with secureZero()
-#  11. interop       against kyber-py, an independent implementation: keys
+#  11. NVS           the classes that keep a key pair in NVS, against a
+#                    stand-in for the Preferences library: every save and
+#                    erase cut off at each of its storage operations, what
+#                    loads compared byte by byte; damaged records; storage,
+#                    memory and randomness failing
+#  12. interop       against kyber-py, an independent implementation: keys
 #                    made here and used there, and the reverse
-#  12. concurrency   two threads at once, under ThreadSanitizer
-#  13. symbols       the code shared by the parameter sets exists once, every
+#  13. concurrency   two threads at once, under ThreadSanitizer
+#  14. symbols       the code shared by the parameter sets exists once, every
 #                    symbol of the library has its prefix, and the generic
 #                    randombytes() is neither defined nor called
-#  14. stack build   blocks A and B and steps 4, 6, 8 and 9 again with the
-#                    working memory on the stack (MLKEM_ESP32_USE_STACK)
-#  15. 32 bits       the same again as a 32-bit program (-m32): pointers and
+#  15. stack build   blocks A and B and steps 4, 6, 8, 9 and 11 again with
+#                    the working memory on the stack (MLKEM_ESP32_USE_STACK)
+#  16. 32 bits       the same again as a 32-bit program (-m32): pointers and
 #                    size_t of the size they have on an ESP32
 #
 #   test/host/run.sh [build-dir]
@@ -51,14 +56,14 @@
 # sha256sum, python3 and the usual POSIX tools. CC, CXX and PYTHON choose the
 # programs; CC and CXX may carry options.
 #
-# Network: only steps 7 and 11 use files from outside the repository, and
+# Network: only steps 7 and 12 use files from outside the repository, and
 # only scripts/pinned.py fetches them: the first time, into test/.cache,
 # which git ignores. Each file is pinned to a revision and checked against
 # scripts/pinned.sha256 on every run; a missing file or a wrong hash is a
 # failure, never a skipped test. MLKEM_PINNED_DIR names another directory
 # and MLKEM_PINNED_OFFLINE=1 forbids downloading.
 #
-# Step 15 needs the 32-bit libraries of the compiler, sanitizers included
+# Step 16 needs the 32-bit libraries of the compiler, sanitizers included
 # (gcc-multilib and g++-multilib on Debian and Ubuntu). It starts with the
 # pre-check of step 2, built for 32 bits. If that fails, the step is
 # announced as NOT EXECUTED and the rest still counts; with
@@ -82,7 +87,9 @@
 # The other steps test the port. They build the library the way a sketch
 # gets it: every .c file under src/, with src/ as the only include
 # directory. src/esp32/ needs the ESP32 SDK; rng_host.c and alloc_host.c
-# stand in for it.
+# stand in for it. The NVS classes need the Preferences library of the
+# Arduino core and the heap of ESP-IDF; the two headers in mock/ stand in
+# for those.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -323,6 +330,13 @@ run_rng_fault() {
   "$1/rng_fault" || fail "failures of the random source"
 }
 
+# run_nvs <dir> <options> <library objects>
+run_nvs() {
+  step "NVS"
+  port_test nvs_test "$1" "$2" "$3" "-I$here/mock"
+  "$1/nvs_test" || fail "key storage in NVS"
+}
+
 # variant <dir> <options>
 # Everything that depends on how the library is compiled, again with
 # <options>. The test vectors must give the output of the first run, line
@@ -344,6 +358,7 @@ variant() {
   echo "the same output as the first run, line by line"
   run_alloc_fault "$1/port" "$2" "$variant_lib"
   run_rng_fault "$1/port" "$2" "$variant_lib"
+  run_nvs "$1/port" "$2" "$variant_lib"
 }
 
 ################################ The run ###################################
@@ -396,12 +411,16 @@ firmware_src=$built_src
 for combo in "512" "768" "1024" "512 768 1024"; do
   defs=""
   for level in $combo; do defs="$defs -DUSE_$level"; done
-  for interface in "C++ classes" "C API"; do
+  for interface in "C++ classes" "C API" "NVS classes"; do
     bin="$out/port/link_check"
     if [ "$interface" = "C API" ]; then
       # shellcheck disable=SC2086
       $cc $firmware $upstream_warnings $defs -I"$root/src" \
         "$here/link_check_c.c" $firmware_lib -Wl,--gc-sections -o "$bin"
+    elif [ "$interface" = "NVS classes" ]; then
+      # shellcheck disable=SC2086
+      $cxx $firmware $cxx_warnings $defs -DUSE_NVS -I"$root/src" -I"$here/mock" \
+        "$here/link_check.cpp" $firmware_lib -Wl,--gc-sections -o "$bin"
     else
       # shellcheck disable=SC2086
       $cxx $firmware $cxx_warnings $defs -I"$root/src" \
@@ -494,6 +513,8 @@ for optimization in -O2 -Os; do
     echo "  [note] $optimization: this compiler removed the memset() wipe, as expected"
   fi
 done
+
+run_nvs "$out/port" "" "$lib"
 
 step "interoperability"
 port_test interop_tool "$out/port" "" "$lib"

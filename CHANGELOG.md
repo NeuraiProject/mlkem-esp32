@@ -59,3 +59,17 @@ nothing has been tested on a real board yet.
 - The tests that depend on how the library is compiled run three times:
   with the working memory on the heap, on the stack, and as a 32-bit
   program.
+- Key storage in NVS. The classes `MLKEM512_NVS`, `MLKEM768_NVS` and
+  `MLKEM1024_NVS` offer `generateAndSave`, `saveSeed`, `saveKeypair`,
+  `loadKeypair`, `loadPublicKey`, `hasKeypair` and `eraseKeypair`, with an
+  optional `mlkem::NvsError` that tells why a call failed. A namespace
+  holds one record with a CRC-32: the 64-byte seed, or the secret key for a
+  key pair that has no seed. The public key is not stored. `saveKeypair`
+  stores a pair only after checking that the public key is the one the
+  secret key carries and that the pair encapsulates and decapsulates. The
+  free NVS entries are checked before writing. `src/MLKEM_NVS.h` describes
+  the record.
+- Host tests of the NVS classes, against stand-ins for the `Preferences`
+  library and for the ESP32 heap: every save and erase cut off at each of
+  its storage operations, damaged records, and failures of storage, memory
+  and randomness.

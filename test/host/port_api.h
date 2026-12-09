@@ -80,13 +80,15 @@ inline Tally &tally() {
   return t;
 }
 
-inline void expect(bool ok, const std::string &what) {
+/* Returns ok, for a test that cannot go on without it. */
+inline bool expect(bool ok, const std::string &what) {
   Tally &t = tally();
   t.checks++;
   if (!ok) {
     t.failures++;
     std::printf("  [FAIL] %s: %s\n", t.current, what.c_str());
   }
+  return ok;
 }
 
 /* The last lines of every test, and its exit status. */

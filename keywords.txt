@@ -4,8 +4,12 @@
 MLKEM512	KEYWORD1
 MLKEM768	KEYWORD1
 MLKEM1024	KEYWORD1
+MLKEM512_NVS	KEYWORD1
+MLKEM768_NVS	KEYWORD1
+MLKEM1024_NVS	KEYWORD1
 mlkem	KEYWORD1
 RandomSource	KEYWORD1
+NvsError	KEYWORD1
 
 #######################################
 # Methods and Functions (KEYWORD2)
@@ -19,6 +23,14 @@ checkSecretKey	KEYWORD2
 publicKeyFromSecretKey	KEYWORD2
 secureZero	KEYWORD2
 setRandomSource	KEYWORD2
+generateAndSave	KEYWORD2
+saveSeed	KEYWORD2
+saveKeypair	KEYWORD2
+loadKeypair	KEYWORD2
+loadPublicKey	KEYWORD2
+hasKeypair	KEYWORD2
+eraseKeypair	KEYWORD2
+nvsErrorText	KEYWORD2
 
 #######################################
 # Constants (LITERAL1)

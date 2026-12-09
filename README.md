@@ -20,12 +20,19 @@ a real board: do not use it yet.** What the repository holds today:
 - the random source, which is the ESP32 hardware generator unless the
   program registers its own, and the working memory, which comes from the
   internal heap;
+- key storage in NVS: the classes `MLKEM512_NVS`, `MLKEM768_NVS` and
+  `MLKEM1024_NVS` (`src/MLKEM_NVS.h`) keep one key pair per NVS namespace,
+  as a single record with a CRC, so that a save that is interrupted leaves
+  the previous key pair or the new one. NVS is not encrypted unless NVS
+  encryption is enabled, and erasing a key does not overwrite the flash
+  that held it;
 - tests that run on a PC: mlkem-native's own tests of the core, the official
   NIST and Wycheproof test vectors, and tests of the API, of its failure
-  paths and of its use from several threads.
+  paths, of its use from several threads and of the key storage, against a
+  stand-in for NVS.
 
-Still to come before version 0.1.0: key storage in NVS, examples, and the
-tests on real boards. `CHANGELOG.md` follows the progress.
+Still to come before version 0.1.0: examples, and the tests on real boards.
+`CHANGELOG.md` follows the progress.
 
 ## Tests
 
@@ -43,7 +50,7 @@ UndefinedBehaviorSanitizer:
   that mlkem-native publishes for each parameter set;
 - runs a round trip through the classes and through the C API;
 - checks that a program that uses one parameter set does not carry the code
-  of the other two;
+  of the other two, through the classes, the C API and the NVS classes;
 - checks the rules of the API through both interfaces: a wrong length is
   rejected before any work is done, every output is zero after every kind of
   failure, and a tampered ciphertext gives a different shared secret, not an
@@ -58,6 +65,14 @@ UndefinedBehaviorSanitizer:
   mlkem-native publishes in its `MLK_TOTAL_ALLOC_*` constants;
 - checks the registration of a random source, and reads the machine code to
   see that a wipe done with `secureZero()` is not optimized away;
+- tests the NVS classes against a stand-in for the `Preferences` library
+  of the Arduino core: every save and every erase is cut off at each of its
+  storage operations, and what loads afterwards must be the previous key
+  pair or the new one, compared byte by byte; records with a flipped bit, a
+  wrong length or a wrong field, and mixes of two records, must not load;
+  and storage, memory and randomness are made to fail. A write to this
+  stand-in either happens or does not: what a real ESP32 does when it is
+  reset in the middle of a write is for the tests on the board;
 - exchanges keys, ciphertexts and shared secrets in both directions with
   [kyber-py](https://github.com/GiacomoPope/kyber-py), an independent
   implementation of ML-KEM;
