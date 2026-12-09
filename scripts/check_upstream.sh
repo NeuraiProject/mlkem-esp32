@@ -24,6 +24,15 @@ port_files="
 src/mlkem_native_config.h
 src/mlkem512_build.c
 src/mlkem1024_build.c
+src/mlkem_native_all.h
+src/mlkem_esp32.h
+src/mlkem_esp32.c
+src/esp32/mlkem_esp32_rng.c
+src/esp32/mlkem_esp32_alloc.c
+src/MLKEM.h
+src/MLKEM512.h
+src/MLKEM768.h
+src/MLKEM1024.h
 "
 
 work=$(mktemp -d)

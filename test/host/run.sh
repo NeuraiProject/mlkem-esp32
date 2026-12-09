@@ -1,21 +1,32 @@
 #!/bin/sh
 # Host test suite for Linux.
 #
-# Builds the core under AddressSanitizer and UndefinedBehaviorSanitizer and
-# runs:
+# Everything is built under AddressSanitizer and UndefinedBehaviorSanitizer,
+# except the link checks. It runs:
 #
-#   1. upstream   the vendored mlkem-native files are untouched
-#   2. block A    mlkem-native's own tests, unmodified, against the core as
-#                 this library configures it, for ML-KEM-512, 768 and 1024:
-#                   KAT          gen_KAT.c; the SHA-256 of its output must be
-#                                the kat-sha256 that upstream publishes in
-#                                META.yml
-#                   functional   test_mlkem.c
-#                   unit         test_unit.c
+#   1. upstream      the vendored mlkem-native files are untouched
+#   2. block A       mlkem-native's own tests, unmodified, against the core as
+#                    this library configures it, for ML-KEM-512, 768 and 1024:
+#                      KAT          gen_KAT.c; the SHA-256 of its output must
+#                                   be the kat-sha256 that upstream publishes
+#                                   in META.yml
+#                      functional   test_mlkem.c
+#                      unit         test_unit.c
+#   3. smoke         round trips through the three wrapper classes and
+#                    through the C API of the port
+#   4. link checks   each parameter set alone and the three together, through
+#                    both interfaces; the linker must keep the parameter sets
+#                    the program uses and no other
+#   5. API contract  what mlkem_esp32.h promises, through both interfaces:
+#                    lengths checked before the core is entered, outputs zero
+#                    after every error, implicit rejection
 #
 #   test/host/run.sh [build-dir]
 #
-# Needs a C compiler, sha256sum and the usual POSIX tools. No network access.
+# Needs a C compiler, a C++ compiler, nm and size (binutils), sha256sum and
+# the usual POSIX tools. No network access. CC and CXX choose the compilers and may carry
+# options: CC="cc -DMLKEM_ESP32_USE_STACK" CXX="c++ -DMLKEM_ESP32_USE_STACK"
+# runs everything with the working memory on the stack.
 #
 # Block A is built in a temporary tree. Upstream's tests include their files
 # by paths relative to the mlkem-native repository
@@ -28,8 +39,14 @@
 #   mlkem/src/mlkem{512,1024}_build.c    src/mlkem{512,1024}_build.c
 #   test/src/test_namespace.h            test/host/adapters/test_namespace.h
 #
-# The core is linked with test/host/adapters/ only, which gives it a random
-# source (upstream's deterministic test generator) and an allocator.
+# There the core is linked with test/host/adapters/ only, which gives it a
+# random source (upstream's deterministic test generator) and an allocator:
+# block A does not depend on the port's own code.
+#
+# Steps 3 to 5 test the port. They build the library the way a sketch gets
+# it: every .c file under src/, with src/ as the only include directory.
+# src/esp32/ needs the ESP32 SDK; rng_host.c and alloc_host.c stand in for
+# it.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -47,12 +64,14 @@ else
 fi
 
 cc=${CC:-cc}
+cxx=${CXX:-c++}
 sanitize="-O2 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 # The warnings upstream builds its own code with (test/mk/config.mk).
 upstream_warnings="-std=c99 -Wall -Wextra -Wpedantic -Werror -Wmissing-prototypes
   -Wshadow -Wpointer-arith -Wredundant-decls -Wconversion -Wsign-conversion
   -Wno-long-long -Wno-unknown-pragmas"
 port_warnings="-std=c99 -Wall -Wextra -Wpedantic -Werror -Wmissing-prototypes"
+cxx_warnings="-std=gnu++11 -Wall -Wextra -Wpedantic -Werror"
 
 step() { printf '\n== %s\n' "$1"; }
 fail() {
@@ -139,5 +158,83 @@ for level in 512 768 1024; do
   }
   echo "unit         test_unit.c passed"
 done
+
+# Compile the library into $1 with the options $2; the object list is left
+# in $built. The sources of mlkem-native and of the port get the warnings
+# upstream builds with.
+build_library() {
+  mkdir -p "$1"
+  built=""
+  for src in $(cd "$root" && find src -name '*.c' ! -path 'src/esp32/*' | sort); do
+    obj="$1/$(echo "$src" | tr '/' '_' | sed 's/\.c$/.o/')"
+    # shellcheck disable=SC2086
+    $cc $2 $upstream_warnings -I"$root/src" -c "$root/$src" -o "$obj"
+    built="$built $obj"
+  done
+  for src in rng_host alloc_host; do
+    obj="$1/$src.o"
+    # shellcheck disable=SC2086
+    $cc $2 $port_warnings -I"$root/src" -I"$here" -c "$here/$src.c" -o "$obj"
+    built="$built $obj"
+  done
+}
+
+step "port: build the library from src/"
+mkdir -p "$out/port"
+build_library "$out/lib" "$sanitize"
+lib=$built
+echo "$(echo "$lib" | wc -w) objects"
+
+step "smoke"
+echo "C++ classes"
+# shellcheck disable=SC2086
+$cxx $sanitize $cxx_warnings -I"$root/src" "$here/smoke.cpp" $lib -o "$out/port/smoke"
+"$out/port/smoke" || fail "smoke test, C++ classes"
+echo "C API"
+# shellcheck disable=SC2086
+$cc $sanitize $upstream_warnings -I"$root/src" "$here/smoke_c.c" $lib -o "$out/port/smoke_c"
+"$out/port/smoke_c" || fail "smoke test, C API"
+
+step "link checks"
+# Built like firmware: optimized for size, without sanitizers, one section
+# per function, and the linker dropping the sections nothing refers to.
+firmware="-Os -ffunction-sections -fdata-sections"
+build_library "$out/lib-firmware" "$firmware"
+for combo in "512" "768" "1024" "512 768 1024"; do
+  defs=""
+  for level in $combo; do defs="$defs -DUSE_$level"; done
+  for interface in "C++ classes" "C API"; do
+    bin="$out/port/link_check"
+    if [ "$interface" = "C API" ]; then
+      # shellcheck disable=SC2086
+      $cc $firmware $upstream_warnings $defs -I"$root/src" \
+        "$here/link_check_c.c" $built -Wl,--gc-sections -o "$bin"
+    else
+      # shellcheck disable=SC2086
+      $cxx $firmware $cxx_warnings $defs -I"$root/src" \
+        "$here/link_check.cpp" $built -Wl,--gc-sections -o "$bin"
+    fi
+    nm "$bin" > "$bin.nm"
+    for level in 512 768 1024; do
+      kept=$(grep -cE " [Tt] (PQCP_MLKEM_NATIVE_MLKEM|mlkem_esp32_)${level}_" "$bin.nm" || true)
+      case " $combo " in
+        *" $level "*)
+          [ "$kept" -gt 0 ] ||
+            fail "link check, $interface, $combo: ML-KEM-$level is missing"
+          ;;
+        *)
+          [ "$kept" -eq 0 ] ||
+            fail "link check, $interface, $combo: $kept functions of ML-KEM-$level were kept"
+          ;;
+      esac
+    done
+    echo "  [PASS] $interface, links with: $combo ($(size "$bin" | awk 'NR == 2 { print $1 }') bytes of code)"
+  done
+done
+
+step "API contract"
+# shellcheck disable=SC2086
+$cxx $sanitize $cxx_warnings -I"$root/src" -I"$here" "$here/api_contract.cpp" $lib -o "$out/port/api_contract"
+"$out/port/api_contract" || fail "API contract"
 
 printf '\nALL HOST TESTS PASSED\n'

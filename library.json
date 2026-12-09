@@ -17,7 +17,7 @@
   },
   "frameworks": "arduino",
   "platforms": "espressif32",
-  "headers": ["mlkem_native.h"],
+  "headers": ["MLKEM512.h", "MLKEM768.h", "MLKEM1024.h", "MLKEM.h", "mlkem_esp32.h", "mlkem_native.h", "mlkem_native_all.h"],
   "export": {
     "exclude": ["test", "scripts", "docs", "tmp", ".github"]
   }

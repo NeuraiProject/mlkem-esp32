@@ -39,7 +39,12 @@ port's, or if `test/upstream/` holds a file that is not vendored. With
 | --- | --- |
 | `src/mlkem_native_config.h` | Build configuration. Starts from upstream's file of the same name; every change is marked `ESP32 port:`. |
 | `src/mlkem512_build.c`, `src/mlkem1024_build.c` | Compile the level-dependent sources again for ML-KEM-512 and ML-KEM-1024. |
+| `src/mlkem_native_all.h` | Upstream's API for the three parameter sets in one header. Follows upstream's `examples/multilevel_build/mlkem_native_all.h`. |
+| `src/mlkem_esp32.h`, `src/mlkem_esp32.c` | The C API of the port, the random source and secure wiping. |
+| `src/esp32/mlkem_esp32_rng.c`, `src/esp32/mlkem_esp32_alloc.c` | The parts that need the ESP32 SDK: the hardware random generator and the heap. |
+| `src/MLKEM.h`, `src/MLKEM512.h`, `src/MLKEM768.h`, `src/MLKEM1024.h` | The C++ classes. |
 | `test/host/adapters/` | What upstream's tests need to run against this library on a PC. |
+| `test/host/rng_host.c`, `test/host/alloc_host.c` | Stand-ins for `src/esp32/` in the tests of the port on a PC. |
 
 ### Changes to the configuration
 
@@ -82,8 +87,30 @@ define:
 | `void *mlkem_esp32_alloc(size_t alignment, size_t size)` | Returns `size` bytes aligned to `alignment`, which is `MLK_DEFAULT_ALIGN`, or `NULL`, in which case the operation returns `MLK_ERR_OUT_OF_MEMORY`. |
 | `void mlkem_esp32_free(void *ptr, size_t size)` | Releases a block that `mlkem_esp32_alloc()` returned; `size` is the size it was asked for. The core has already wiped the block. |
 
-The implementations for the ESP32 are not in the repository yet. For
-upstream's tests on a PC, `test/host/adapters/` provides them.
+`mlkem_esp32_randombytes()` is in `src/mlkem_esp32.c`: it calls the random
+source the program registered, or the default one, which is in
+`src/esp32/mlkem_esp32_rng.c`. The allocator is in
+`src/esp32/mlkem_esp32_alloc.c`. For upstream's tests on a PC,
+`test/host/adapters/` provides the three functions, so that those tests run
+against the core without any code of the port.
+
+### What the port relies on
+
+The port reaches the cryptography only through upstream's public API,
+`mlkem_native.h`. Beyond that API it relies on four things. An update of
+upstream that changes any of them shows up as a build error or as a failed
+host test:
+
+| What | Where it is used | What notices a change |
+| --- | --- | --- |
+| `mlk_zeroize()`, from the internal header `verify.h` | `src/mlkem_esp32.c`, to wipe outputs and for `mlkem_esp32_secure_zero()` | The build |
+| `MLK_DEFAULT_ALIGN` and `MLK_ALIGN_UP()`, from `sys.h` | The counters of `src/esp32/mlkem_esp32_alloc.c` | The build |
+| A block is freed with the size it was asked with | The same counters | `test/host/alloc_host.c` aborts |
+| Key generation asks the random source for 64 bytes in one call, and encapsulation for 32 | The port has no encapsulation with fixed randomness: a test that must supply the randomness of a test vector registers a random source that returns it | The API contract test |
+
+The position of the public key inside a secret key, which
+`public_key_from_secret_key` uses, comes from FIPS 203 (Algorithm 16), not
+from upstream's code.
 
 ## How upstream's tests are run
 
