@@ -20,12 +20,12 @@ a real board: do not use it yet.** What the repository holds today:
 - the random source, which is the ESP32 hardware generator unless the
   program registers its own, and the working memory, which comes from the
   internal heap;
-- tests that run on a PC: mlkem-native's own tests of the core, and tests of
-  the API.
+- tests that run on a PC: mlkem-native's own tests of the core, the official
+  NIST and Wycheproof test vectors, and tests of the API, of its failure
+  paths and of its use from several threads.
 
-Still to come before version 0.1.0: the official NIST and Wycheproof test
-vectors, key storage in NVS, examples, and the tests on real boards.
-`CHANGELOG.md` follows the progress.
+Still to come before version 0.1.0: key storage in NVS, examples, and the
+tests on real boards. `CHANGELOG.md` follows the progress.
 
 ## Tests
 
@@ -33,9 +33,10 @@ vectors, key storage in NVS, examples, and the tests on real boards.
 test/host/run.sh
 ```
 
-Needs Linux, a C compiler and a C++ compiler; it does not use the network.
-It checks that the vendored code is untouched and then, under
-AddressSanitizer and UndefinedBehaviorSanitizer:
+Needs Linux, a C compiler, a C++ compiler, binutils and Python 3. It checks
+that the vendored code is untouched and that the sanitizers of the toolchain
+do stop a faulty program, and then, under AddressSanitizer and
+UndefinedBehaviorSanitizer:
 
 - builds and runs mlkem-native's known-answer, functional and unit tests for
   the three parameter sets. The known-answer output must have the SHA-256
@@ -46,10 +47,45 @@ AddressSanitizer and UndefinedBehaviorSanitizer:
 - checks the rules of the API through both interfaces: a wrong length is
   rejected before any work is done, every output is zero after every kind of
   failure, and a tampered ciphertext gives a different shared secret, not an
-  error.
+  error;
+- runs the official test vectors through the API: the 501 cases of NIST
+  ACVP-Server v1.1.0.44 and the 1725 cases of Wycheproof, 192 of which carry
+  an input of the wrong length. Every case read must be executed and none
+  omitted, and the calls made to each function are counted against the
+  numbers expected for those revisions;
+- makes every allocation and every request for randomness fail in turn, and
+  checks that the working memory each operation asks for is exactly what
+  mlkem-native publishes in its `MLK_TOTAL_ALLOC_*` constants;
+- checks the registration of a random source, and reads the machine code to
+  see that a wipe done with `secureZero()` is not optimized away;
+- exchanges keys, ciphertexts and shared secrets in both directions with
+  [kyber-py](https://github.com/GiacomoPope/kyber-py), an independent
+  implementation of ML-KEM;
+- runs two threads at once under ThreadSanitizer;
+- checks the symbols of the library: the code shared by the three parameter
+  sets exists once, every global symbol has the library's prefix, and the
+  generic `randombytes()` is neither defined nor called;
+- repeats the tests that depend on how the library is compiled with the
+  working memory on the stack (`MLKEM_ESP32_USE_STACK`), and again as a
+  32-bit program, where pointers and `size_t` have the size they have on an
+  ESP32.
+
+The test vectors and kyber-py are not in the repository. `scripts/pinned.py`
+downloads them the first time into `test/.cache`, each from a pinned
+revision, and checks every file against the SHA-256 recorded in
+`scripts/pinned.sha256` on every run. A file that is missing or does not
+match is a failure, not a skipped test. After that first time the tests do
+not use the network. To show it, the vectors are run a second time with
+downloads forbidden and, where the system allows it, in a network namespace
+that has no interfaces.
+
+The 32-bit pass needs the 32-bit libraries of the compiler, sanitizers
+included (`gcc-multilib` and `g++-multilib` on Debian and Ubuntu). Without
+them it is announced as not executed and the rest still counts; with
+`MLKEM_REQUIRE_32BIT=1` it is a failure.
 
 `test/host/clean_copy.sh` runs the same from a clean copy of the repository,
-with no network access.
+with no network access once the pinned files are in place.
 
 ## Upstream code
 

@@ -1,6 +1,9 @@
 # Temporary files
 tmp/
 
+# Files the host tests download, pinned by scripts/pinned.py
+test/.cache/
+
 # ESP-IDF build output
 build/
 build-*/

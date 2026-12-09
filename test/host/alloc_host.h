@@ -1,6 +1,9 @@
 /*
  * Controls of the test-only allocator in alloc_host.c.
  *
+ * The state is kept per thread: each thread sees the allocations of the
+ * calls it made.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 

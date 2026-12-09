@@ -1,8 +1,9 @@
 #!/bin/sh
 # Run the host tests from a clean copy of the repository, without network.
 #
-# Shows that test/host/run.sh needs nothing but what is in the repository:
-# no checkout of mlkem-native, no ignored or leftover file, no download.
+# Shows that test/host/run.sh needs nothing but what is in the repository
+# and the pinned files: no checkout of mlkem-native, no ignored or leftover
+# file, nothing else downloaded.
 #
 #   test/host/clean_copy.sh           the files a commit made now would hold:
 #                                     the tracked ones and the new ones that
@@ -15,6 +16,15 @@
 # minimal environment, inside a network namespace that has no interfaces
 # (unshare -rn). Where unprivileged user namespaces are not available, pass
 # --allow-network to run without that isolation.
+#
+# The pinned files (test vectors and kyber-py: see scripts/pinned.py) are
+# not in the repository. Before the network is cut, the copy's own
+# scripts/pinned.py downloads the ones that are missing into the cache of
+# this checkout (test/.cache, or MLKEM_PINNED_DIR) and checks them all
+# against the copy's scripts/pinned.sha256. The isolated run then reads that
+# directory with downloads forbidden.
+#
+# MLKEM_REQUIRE_32BIT is passed on to run.sh.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -57,14 +67,27 @@ else
 fi
 
 cd "$work/repo"
+
+cache=${MLKEM_PINNED_DIR:-$root/test/.cache}
+mkdir -p "$cache"
+cache=$(cd "$cache" && pwd)
+echo "pinned files: $cache"
+"${PYTHON:-python3}" -B scripts/pinned.py --dir "$cache"
+
+run() {
+  "$@" env -i PATH=/usr/bin:/bin HOME="$work/home" LANG=C.UTF-8 \
+    MLKEM_PINNED_DIR="$cache" MLKEM_PINNED_OFFLINE=1 \
+    MLKEM_REQUIRE_32BIT="${MLKEM_REQUIRE_32BIT:-0}" test/host/run.sh
+}
+
 if [ "$isolate" = yes ]; then
   unshare -rn true 2> /dev/null || {
     echo "unshare -rn is not available here; pass --allow-network to run without network isolation" >&2
     exit 1
   }
   echo "running test/host/run.sh without network"
-  unshare -rn env -i PATH=/usr/bin:/bin HOME="$work/home" LANG=C.UTF-8 test/host/run.sh
+  run unshare -rn
 else
   echo "running test/host/run.sh WITHOUT network isolation"
-  env -i PATH=/usr/bin:/bin HOME="$work/home" LANG=C.UTF-8 test/host/run.sh
+  run
 fi

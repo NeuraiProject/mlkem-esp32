@@ -39,3 +39,23 @@ nothing has been tested on a real board yet.
 - Host tests of the port: a round trip, a link check that the unused
   parameter sets are left out, and the rules of the API, each through the
   classes and through the C API.
+- Official test vectors, run through the API on a PC: the 501 cases of NIST
+  ACVP-Server v1.1.0.44 and the 1725 cases of Wycheproof. Every case is
+  executed, none is omitted, and the calls to each function are counted. The
+  192 Wycheproof cases with an input of the wrong length are rejected by the
+  library itself, with `MLKEM_ESP32_ERR_INVALID_LENGTH`.
+  `scripts/gen_acvp_vectors.py` and `scripts/gen_wycheproof_vectors.py`
+  turn the vector files into C headers.
+- `scripts/pinned.py`: the files the tests take from outside the repository
+  (the vectors and kyber-py), each pinned to a revision and to a SHA-256 in
+  `scripts/pinned.sha256`.
+- More host tests of the port: every allocation and every request for
+  randomness failing in turn, with the working memory of each operation
+  checked against mlkem-native's `MLK_TOTAL_ALLOC_*` constants; registration
+  and replacement of the random source; the machine code of a wipe done
+  with `secureZero()`; interoperability in both directions with kyber-py, an
+  independent implementation; two threads under ThreadSanitizer; and the
+  symbols the library defines and leaves undefined.
+- The tests that depend on how the library is compiled run three times:
+  with the working memory on the heap, on the stack, and as a 32-bit
+  program.

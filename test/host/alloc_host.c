@@ -28,10 +28,14 @@
 #include "mlkem_esp32.h" /* declares the two functions, through the core's
                           * configuration */
 
-static int calls;       /* allocations requested since the last reset */
-static int fail_on;     /* this allocation fails (1 = the next one); 0 = never */
-static int outstanding; /* blocks handed out and not yet freed */
-static size_t requested, requested_peak, largest_request;
+/* Per thread: the core frees what it allocates within one call, so each
+ * thread has its own blocks, in its own order, and a test with several
+ * threads has no shared state here. */
+static __thread int calls;   /* allocations requested since the last reset */
+static __thread int fail_on; /* this allocation fails (1 = the next one);
+                              * 0 = never */
+static __thread int outstanding; /* blocks handed out and not yet freed */
+static __thread size_t requested, requested_peak, largest_request;
 
 void alloc_host_reset(int fail_on_call)
 {
@@ -50,7 +54,7 @@ size_t alloc_host_largest_request(void) { return largest_request; }
 
 /* The blocks in use, in the order they were handed out. */
 #define MAX_OUTSTANDING 64
-static struct
+static __thread struct
 {
   void *ptr;
   size_t size;

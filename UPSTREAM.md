@@ -45,6 +45,8 @@ port's, or if `test/upstream/` holds a file that is not vendored. With
 | `src/MLKEM.h`, `src/MLKEM512.h`, `src/MLKEM768.h`, `src/MLKEM1024.h` | The C++ classes. |
 | `test/host/adapters/` | What upstream's tests need to run against this library on a PC. |
 | `test/host/rng_host.c`, `test/host/alloc_host.c` | Stand-ins for `src/esp32/` in the tests of the port on a PC. |
+| `test/host/vectors.cpp`, `scripts/gen_acvp_vectors.py`, `scripts/gen_wycheproof_vectors.py` | The official test vectors through the API of the port. They follow upstream's `test/acvp/` and `test/wycheproof/`, which are not vendored: see below. |
+| `test/host/alloc_fault.cpp`, `test/host/rng_fault.cpp` | Allocation and randomness failures through the API of the port, after upstream's `test/src/test_alloc.c` and `test/src/test_rng_fail.c`, which are not vendored either. |
 
 ### Changes to the configuration
 
@@ -97,7 +99,7 @@ against the core without any code of the port.
 ### What the port relies on
 
 The port reaches the cryptography only through upstream's public API,
-`mlkem_native.h`. Beyond that API it relies on four things. An update of
+`mlkem_native.h`. Beyond that API it relies on five things. An update of
 upstream that changes any of them shows up as a build error or as a failed
 host test:
 
@@ -106,7 +108,8 @@ host test:
 | `mlk_zeroize()`, from the internal header `verify.h` | `src/mlkem_esp32.c`, to wipe outputs and for `mlkem_esp32_secure_zero()` | The build |
 | `MLK_DEFAULT_ALIGN` and `MLK_ALIGN_UP()`, from `sys.h` | The counters of `src/esp32/mlkem_esp32_alloc.c` | The build |
 | A block is freed with the size it was asked with | The same counters | `test/host/alloc_host.c` aborts |
-| Key generation asks the random source for 64 bytes in one call, and encapsulation for 32 | The port has no encapsulation with fixed randomness: a test that must supply the randomness of a test vector registers a random source that returns it | The API contract test |
+| Key generation asks the random source for 64 bytes in one call, and encapsulation for 32 | The port has no encapsulation with fixed randomness: a test that must supply the randomness of a test vector registers a random source that returns it | The API contract test; `test/host/vectors.cpp`, whose random source fails any other request |
+| `MLK_TOTAL_ALLOC_<level>_{KEYPAIR,ENCAPS,DECAPS}`, from `mlkem_native.h`, are the most bytes each operation has on request at once | The figures the documentation gives for the heap an operation needs | `test/host/alloc_fault.cpp` requires the equality, as upstream's `test_alloc.c` does |
 
 The position of the public key inside a secret key, which
 `public_key_from_secret_key` uses, comes from FIPS 203 (Algorithm 16), not
@@ -129,6 +132,40 @@ and does not fit a multi-level build.
 The known-answer test is `gen_KAT.c`: the SHA-256 of its output must be the
 `kat-sha256` that `META.yml` gives for each parameter set.
 
+## How the official test vectors are run
+
+Upstream runs the NIST ACVP and the Wycheproof vectors with a Python client
+and a C program for each (`test/acvp/`, `test/wycheproof/`). They call
+upstream's API directly, one process per case, and are not vendored. This
+library runs the same vectors through its own API instead
+(`test/host/vectors.cpp`), and takes from upstream's programs which call
+each kind of case makes and what counts as a pass:
+
+| Upstream | Taken from it |
+| --- | --- |
+| `test/acvp/acvp_client.py`, `test/acvp/acvp_mlkem.c` | A key generation seed is `d` followed by `z`. Encapsulation cases give the randomness `m`. Decapsulation cases with `keyFormat` `seed` generate the key pair first. Key check cases compare `testPassed` with the result of the check. |
+| `test/wycheproof/wycheproof_client.py`, `test/wycheproof/wycheproof_mlkem.c` | The four kinds of file, and that a case marked invalid must make the call fail. |
+| `test/src/test_alloc.c` | Which operations count towards each `MLK_TOTAL_ALLOC_*` constant: the two key checks count with key generation. |
+| `test/src/test_rng_fail.c` | Count the requests for randomness of each operation, then fail each in turn. |
+
+One difference is deliberate. Upstream's programs turn down an input of the
+wrong length themselves, because upstream's API takes no lengths. Here every
+input goes to the library with the length it has in the vector, and the
+library must return `MLKEM_ESP32_ERR_INVALID_LENGTH`.
+
+The vector files come from the revisions pinned in `scripts/pinned.py`,
+which this library chooses on its own. They are not the ones upstream v2.1.0
+tests against by default:
+
+| Source | Pinned here | Upstream v2.1.0 |
+| --- | --- | --- |
+| NIST ACVP-Server | v1.1.0.44, commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc` | v1.1.0.43, commit `975de31eb83d87039ec88934fdc47d8c312b892d` |
+| Wycheproof | commit `c0cfeee0654850a5f407628a00381e6e685227cd` | commit `3fa63dd0344abb611f1fb1d77e119938603ea230` |
+
+The NIST revision pinned here has 66 decapsulation cases more than
+upstream's, 501 in all. The twelve ML-KEM files of Wycheproof are the same,
+byte for byte, at both commits.
+
 ## Updating
 
 1. `scripts/update_mlkem_native.sh <tag-or-commit>`. Heed its warnings: they
@@ -138,7 +175,19 @@ The known-answer test is `gen_KAT.c`: the SHA-256 of its output must be the
 2. Compare upstream's new `mlkem/mlkem_native_config.h` with
    `src/mlkem_native_config.h` and merge new options by hand, keeping the
    `ESP32 port:` changes.
-3. `test/host/run.sh`.
-4. Update the table at the top of this file, the version of mlkem-native
+3. Compare upstream's `test/acvp/`, `test/wycheproof/`, `test/src/test_alloc.c`
+   and `test/src/test_rng_fail.c` with the previous release. A change in how
+   a kind of case is run, or in which operations count towards each
+   `MLK_TOTAL_ALLOC_*` constant, must be followed in `test/host/vectors.cpp`,
+   the two generators, `test/host/alloc_fault.cpp` and
+   `test/host/rng_fault.cpp`.
+4. `test/host/run.sh`.
+5. Update the table at the top of this file, the version of mlkem-native
    named in `README.md`, `library.json` and `library.properties`, and
    `CHANGELOG.md`.
+
+The revisions of the test vectors and of kyber-py are updated apart from
+upstream: change them in `scripts/pinned.py`, run `scripts/pinned.py
+--record`, review what changed in `scripts/pinned.sha256`, and bring the
+expected numbers of cases and calls in the two generators and in
+`test/host/vectors.cpp` up to date. The tests fail until they agree.
