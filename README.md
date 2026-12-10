@@ -6,76 +6,623 @@ ML-KEM-512, ML-KEM-768 and ML-KEM-1024, and is built on
 [mlkem-native](https://github.com/pq-code-package/mlkem-native) v2.1.0,
 vendored without modification.
 
-## Status
+## Features
 
-**Under development. There is no release yet: do not use it yet.** What the
-repository holds today:
+- **FIPS 203, the three parameter sets** in one library: `MLKEM512`,
+  `MLKEM768` and `MLKEM1024`. A program carries only the ones it uses. This
+  library is not a FIPS-validated module.
+- **Checked inputs, clean failures.** Every input comes with its length,
+  which is checked before anything else, and when a call fails all of its
+  outputs are zero.
+- **Hardware random numbers, or your own.** The ESP32 hardware generator by
+  default, and a random source of yours if you register one; see
+  [Random numbers](#random-numbers) for when the hardware one is truly
+  random.
+- **Small.** 6 to 21 KB of heap and 4.6 KB of stack for the length of a
+  call, which takes 3 to 11 ms, measured on an ESP32-S3.
+- **Key storage in NVS.** A key pair kept in flash across restarts, as one
+  78-byte record. A save that is interrupted leaves the previous key pair
+  or the new one.
+- **Tested against the official vectors.** mlkem-native's own tests, every
+  NIST ACVP case and every Wycheproof case run on a PC; mlkem-native's
+  known-answer test runs on the board, in an example sketch.
+- **Three generations of the Arduino core for the ESP32**: 2.0.17, 3.3 and
+  4.0.0.
 
-- the cryptographic core, mlkem-native v2.1.0, and the build configuration
-  that puts the three parameter sets in one library;
-- the API: the classes `MLKEM512`, `MLKEM768` and `MLKEM1024`
-  (`src/MLKEM.h`), which forward to a C API (`src/mlkem_esp32.h`). On top of
-  mlkem-native it checks the length of every input, and it leaves every
-  output at zero when an operation fails;
-- the random source, which is the ESP32 hardware generator unless the
-  program registers its own, and the working memory, which comes from the
-  internal heap;
-- key storage in NVS: the classes `MLKEM512_NVS`, `MLKEM768_NVS` and
-  `MLKEM1024_NVS` (`src/MLKEM_NVS.h`) keep one key pair per NVS namespace,
-  as a single record with a CRC, so that a save that is interrupted leaves
-  the previous key pair or the new one. NVS is not encrypted unless NVS
-  encryption is enabled, and erasing a key does not overwrite the flash
-  that held it;
-- six example sketches, listed below. They compile for ESP32, ESP32-S3 and
-  ESP32-C3 with the three generations of the Arduino core for the ESP32 that
-  are in use: 2.0.17, 3.3 and 4.0.0;
-- tests that run on a PC: mlkem-native's own tests of the core, the official
-  NIST and Wycheproof test vectors, and tests of the API, of its failure
-  paths, of its use from several threads and of the key storage, against a
-  stand-in for NVS;
-- the tests that need a board, which have run on an ESP32-S3 with each of
-  those three cores, and a test of the package that the Arduino IDE and
-  PlatformIO install. No ESP32 and no ESP32-C3 has run them: for those two
-  chips the code has only been compiled;
-- continuous integration, which runs all of the above on every push, and
-  the scripts with which it publishes a release. They have been tested
-  against a stand-in for GitHub, and have published nothing yet.
+**What has run on hardware.** An ESP32-S3, with each of those three cores:
+every figure in this document comes from that board. For the ESP32 and the
+ESP32-C3 the library and its examples are compiled, and nothing has run on
+either chip.
 
-Still to come before version 0.1.0: the documentation of the API and of the
-format of the keys stored in NVS. `CHANGELOG.md` follows the progress.
+## About ML-KEM
+
+ML-KEM (Module-Lattice-Based Key-Encapsulation Mechanism) is the
+post-quantum scheme for agreeing on a key that NIST standardized as
+[FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) in August 2024. It is
+derived from CRYSTALS-Kyber. Its security rests on the Module Learning With
+Errors problem, which is believed to be hard for quantum computers too,
+unlike the problems behind RSA and elliptic curves.
+
+A key-encapsulation mechanism lets two sides agree on a secret over a
+channel that others can read:
+
+1. The receiver generates a key pair and gives out the public key.
+2. The sender *encapsulates* to that public key. It gets a 32-byte shared
+   secret, which it keeps, and a ciphertext, which it sends.
+3. The receiver *decapsulates* the ciphertext with the secret key and gets
+   the same shared secret.
+
+Both sides then derive the keys of a symmetric cipher from the shared
+secret. The [mlkem_encrypt_message](examples/mlkem_encrypt_message/) example
+does it with HKDF-SHA256 and AES-256-GCM.
+
+Two things ML-KEM does not do:
+
+- **It does not encrypt a message.** It gives the two sides a secret; the
+  message is encrypted with a symmetric cipher keyed from it.
+- **It does not say who the other side is.** A public key that arrives over
+  a channel an attacker controls can be the attacker's. It has to be
+  authenticated by other means, for example with a signature:
+  [mldsa-esp32](https://github.com/NeuraiProject/mldsa-esp32) is the
+  companion library for ML-DSA signatures, and the two work in one program.
+
+FIPS 203 calls the public key "encapsulation key" and the secret key
+"decapsulation key". This library uses the names of mlkem-native.
+
+## Parameter sets and sizes
+
+| | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
+| --- | --- | --- | --- |
+| Security category of FIPS 203 | 1 | 3 | 5 |
+| At least as hard to break as | AES-128 | AES-192 | AES-256 |
+| Public key | 800 B | 1,184 B | 1,568 B |
+| Secret key | 1,632 B | 2,400 B | 3,168 B |
+| Ciphertext | 768 B | 1,088 B | 1,568 B |
+| Shared secret | 32 B | 32 B | 32 B |
+| Seed | 64 B | 64 B | 64 B |
+
+NIST recommends ML-KEM-768 as the default parameter set (FIPS 203, section
+8), and it is the one the examples use. The three have the same API; only
+the sizes, the memory and the time change.
+
+## Requirements
+
+- A board with an ESP32, an ESP32-S3 or an ESP32-C3, and the Arduino core
+  for the ESP32: 2.0.17, 3.3 or 4.0.0.
+- The Arduino IDE, arduino-cli or PlatformIO.
+- For the length of a call, 6 to 21 KB of free internal heap and 4.6 KB of
+  free stack, depending on the operation and the parameter set; see
+  [Memory and time](#memory-and-time).
+- Room for the keys and the ciphertext: 3.2 KB for ML-KEM-512, 4.7 KB for
+  ML-KEM-768 and 6.3 KB for ML-KEM-1024.
+
+## Installation
+
+The library is not in the Arduino Library Manager nor in the PlatformIO
+registry. It installs from the ZIP of a
+[release](https://github.com/NeuraiProject/mlkem-esp32/releases) or from
+the repository.
+
+### Arduino IDE
+
+1. Download `mlkem-esp32-0.1.0.zip` from the
+   [releases](https://github.com/NeuraiProject/mlkem-esp32/releases).
+2. Sketch > Include Library > Add .ZIP Library, and choose the file.
+
+The library is called `mlkem`, and its examples come with it.
+
+### arduino-cli
+
+```sh
+arduino-cli config set library.enable_unsafe_install true
+arduino-cli lib install --zip-path mlkem-esp32-0.1.0.zip
+```
+
+or, from the repository,
+`arduino-cli lib install --git-url https://github.com/NeuraiProject/mlkem-esp32.git`.
+
+### PlatformIO
+
+Add to `platformio.ini`:
+
+```ini
+lib_deps =
+    https://github.com/NeuraiProject/mlkem-esp32.git#v0.1.0
+```
+
+`#v0.1.0` names the release; without it PlatformIO takes the newest commit
+of the repository. The ZIP of a release installs with PlatformIO as well.
+
+## Quick start
+
+The three parameter sets have the same API. Include the header of the one
+you want and use the class of the same name:
+
+```cpp
+#include <Arduino.h>
+#include <bootloader_random.h>
+
+#include <MLKEM768.h>  // or <MLKEM512.h> or <MLKEM1024.h>
+
+// Keys and ciphertext take 4.7 KB together: keep them off the stack.
+static uint8_t pk[MLKEM768::PUBLIC_KEY_SIZE];
+static uint8_t sk[MLKEM768::SECRET_KEY_SIZE];
+static uint8_t ct[MLKEM768::CIPHERTEXT_SIZE];
+static uint8_t senderSecret[MLKEM768::SHARED_SECRET_SIZE];
+static uint8_t receiverSecret[MLKEM768::SHARED_SECRET_SIZE];
+
+void setup() {
+  // With Wi-Fi and Bluetooth off, the hardware random generator needs
+  // this entropy source: see "Random numbers".
+  bootloader_random_enable();
+  Serial.begin(115200);
+  delay(1000);
+
+  // Receiver: generate a key pair, and give out the public key
+  int ret = MLKEM768::generateKeypair(pk, sk);
+
+  // Sender: make a shared secret, and the ciphertext that carries it
+  if (ret == 0) {
+    ret = MLKEM768::encapsulate(ct, senderSecret, pk, sizeof(pk));
+  }
+  bootloader_random_disable();
+
+  // Receiver: recover the shared secret from the ciphertext
+  if (ret == 0) {
+    ret = MLKEM768::decapsulate(receiverSecret, ct, sizeof(ct), sk,
+                                sizeof(sk));
+  }
+
+  if (ret != 0) {
+    Serial.printf("Failed: %d\n", ret);
+  } else if (memcmp(senderSecret, receiverSecret,
+                    sizeof(senderSecret)) == 0) {
+    Serial.println("Both sides have the same 32-byte secret");
+  }
+
+  // Wipe what is secret
+  MLKEM768::secureZero(sk, sizeof(sk));
+  MLKEM768::secureZero(senderSecret, sizeof(senderSecret));
+  MLKEM768::secureZero(receiverSecret, sizeof(receiverSecret));
+}
+
+void loop() {}
+```
+
+## API
+
+### MLKEM512, MLKEM768, MLKEM1024
+
+All methods are static. `src/MLKEM.h` documents each one.
+
+```cpp
+#include <MLKEM768.h>  // or <MLKEM512.h> or <MLKEM1024.h>
+
+// Sizes, in bytes
+MLKEM768::PUBLIC_KEY_SIZE     // 1184
+MLKEM768::SECRET_KEY_SIZE     // 2400
+MLKEM768::CIPHERTEXT_SIZE     // 1088
+MLKEM768::SHARED_SECRET_SIZE  // 32
+MLKEM768::SEED_SIZE           // 64
+
+// A new key pair, with random numbers from the random source
+int generateKeypair(uint8_t *pk, uint8_t *sk);
+
+// The key pair of a seed: the same seed always gives the same key pair
+int generateKeypairFromSeed(uint8_t *pk, uint8_t *sk,
+                            const uint8_t *seed, size_t seedlen);
+
+// A shared secret (ss), and the ciphertext (ct) that carries it to the
+// owner of a public key
+int encapsulate(uint8_t *ct, uint8_t *ss, const uint8_t *pk, size_t pklen);
+
+// The shared secret of a ciphertext
+int decapsulate(uint8_t *ss, const uint8_t *ct, size_t ctlen,
+                const uint8_t *sk, size_t sklen);
+
+// The input checks of FIPS 203, sections 7.2 and 7.3
+int checkPublicKey(const uint8_t *pk, size_t pklen);
+int checkSecretKey(const uint8_t *sk, size_t sklen);
+
+// The public key that a secret key carries
+int publicKeyFromSecretKey(uint8_t *pk, const uint8_t *sk, size_t sklen);
+
+// Overwrite with zeros, in a way the compiler does not remove
+void secureZero(void *ptr, size_t len);
+```
+
+The rules:
+
+- **Return value.** 0 on success, a negative code on error. The compiler
+  warns when a result is ignored.
+- **Lengths.** Every input comes with its length. If it is not exactly the
+  length of the parameter set, the call returns
+  `MLKEM_ESP32_ERR_INVALID_LENGTH` before it asks for memory or for random
+  numbers. Output buffers have no length argument: they must have the size
+  of what they receive.
+- **Outputs on error.** When a call returns an error, all its output buffers
+  are zero, whatever the error.
+- **An invalid ciphertext is not an error.** ML-KEM rejects implicitly: for
+  a ciphertext of the right length that was altered, or made for another
+  key, `decapsulate()` returns 0 and a shared secret that differs from the
+  sender's. The two sides find out when the keys they derive do not work,
+  so confirm the secret by using it.
+- **Pointers** must be valid, and the buffers of one call must not overlap.
+  This is not checked.
+
+| Code | Value | Meaning |
+| --- | --- | --- |
+| `MLK_ERR_OUT_OF_MEMORY` | -2 | The working memory could not be allocated |
+| `MLK_ERR_RNG_FAIL` | -3 | The random source failed |
+| `MLK_ERR_INVALID_PK` | -4 | The public key is not a valid one (FIPS 203, section 7.2). Expected with a key that comes from outside |
+| `MLK_ERR_INVALID_SK` | -5 | The secret key is damaged (FIPS 203, section 7.3) |
+| `MLKEM_ESP32_ERR_INVALID_LENGTH` | -100 | An input does not have the length of its parameter set |
+
+Some notes:
+
+- The **seed** of `generateKeypairFromSeed()` is the values `d` and `z` of
+  FIPS 203, Algorithm 16, one after the other. It is as secret as the
+  secret key, and it must come from a good random source.
+- `encapsulate()` checks the public key itself, and `decapsulate()` the
+  secret key. `checkPublicKey()` is there to turn down a key early, for
+  example before storing it.
+- `checkSecretKey()` detects a damaged or truncated key. It does not prove
+  that the secret part belongs to the public part.
+
+### The random source and wiping
+
+```cpp
+// A random source: fill out[0..outlen) and return 0, or return non-zero
+int mySource(uint8_t *out, size_t outlen, void *context);
+
+mlkem::setRandomSource(mySource, context);  // nullptr: the default again
+mlkem::secureZero(ptr, len);                // as MLKEM768::secureZero()
+```
+
+See [Random numbers](#random-numbers).
+
+### The C API
+
+The classes forward to a C API, `mlkem_esp32.h`, with one function for each
+parameter set and operation: `mlkem_esp32_768_keypair()`,
+`mlkem_esp32_768_encapsulate()`, `mlkem_esp32_768_decapsulate()` and so on,
+with `mlkem_esp32_set_rng()` and `mlkem_esp32_secure_zero()`. The rules are
+the same, and the header documents every function. Use it from C.
+
+`mlkem_native_all.h` declares mlkem-native's own API for the three
+parameter sets (`PQCP_MLKEM_NATIVE_MLKEM768_keypair()` and the rest), with
+mlkem-native's rules: it takes no lengths, and checks none.
+
+### Key storage
+
+`MLKEM512_NVS`, `MLKEM768_NVS` and `MLKEM1024_NVS`: see
+[Key storage in NVS](#key-storage-in-nvs).
 
 ## Examples
 
 | Sketch | What it shows |
 | --- | --- |
-| `mlkem_simple` | The three steps with ML-KEM-768: key pair, encapsulation, decapsulation. |
-| `mlkem_demo_arduino` | The same in a task of its own, with the time and the memory each step takes, and what the library answers to a tampered ciphertext, an invalid public key, a damaged secret key and a wrong length. |
-| `mlkem_encrypt_message` | A message encrypted for the holder of a key pair: the shared secret goes through HKDF-SHA256 and the message is encrypted with AES-256-GCM, both with the Mbed TLS of the core. |
-| `mlkem_nvs_storage` | A key pair that is created on the first start and loaded from NVS on the following ones. |
-| `mlkem_random_source` | Where the random numbers come from: the hardware generator with its entropy source, a source of the program's own registered with `mlkem::setRandomSource()`, and what the library does when the source fails. |
-| `mlkem_test_vectors` | A self-test that runs on the board: mlkem-native's known-answer test for the three parameter sets, whose output must have the SHA-256 that mlkem-native publishes, and 51 of the NIST ACVP cases. |
+| [mlkem_simple](examples/mlkem_simple/) | The three steps with ML-KEM-768: key pair, encapsulation, decapsulation. |
+| [mlkem_demo_arduino](examples/mlkem_demo_arduino/) | The same in a task of its own, with the time and the memory each step takes, and what the library answers to a tampered ciphertext, an invalid public key, a damaged secret key and a wrong length. |
+| [mlkem_encrypt_message](examples/mlkem_encrypt_message/) | A message encrypted for the holder of a key pair: the shared secret goes through HKDF-SHA256 and the message is encrypted with AES-256-GCM, both with the Mbed TLS of the core. |
+| [mlkem_nvs_storage](examples/mlkem_nvs_storage/) | A key pair that is created on the first start and loaded from NVS on the following ones. |
+| [mlkem_random_source](examples/mlkem_random_source/) | Where the random numbers come from: the hardware generator with its entropy source, a source of the program's own registered with `mlkem::setRandomSource()`, and what the library does when the source fails. |
+| [mlkem_test_vectors](examples/mlkem_test_vectors/) | A self-test that runs on the board: mlkem-native's known-answer test for the three parameter sets, whose output must have the SHA-256 that mlkem-native publishes, and 51 of the NIST ACVP cases. |
 
-A key is only as unpredictable as the random numbers it is made from. The
-library does not turn the radio or any entropy source on: with Wi-Fi and
-Bluetooth off, a sketch must call `bootloader_random_enable()` before it
-generates a key pair or encapsulates, as every example does.
+The examples need nothing but the core. Mbed TLS, which
+`mlkem_encrypt_message` uses for HMAC and AES-GCM, is part of it, but each
+generation of the core brings a different one: versions 2 and 3 offer
+`mbedtls/md.h` and `mbedtls/gcm.h`, and version 4, in the core 4.0, only the
+PSA Crypto API. `symmetric.cpp`, next to that sketch, holds both forms.
 
-The examples need nothing but the core. Mbed TLS, which `mlkem_encrypt_message`
-uses for HMAC and AES-GCM, is part of it, but each generation of the core
-brings a different one: versions 2 and 3 offer `mbedtls/md.h` and
-`mbedtls/gcm.h`, and version 4, in the core 4.0, only the PSA Crypto API.
-`symmetric.cpp`, next to that sketch, holds both forms.
+## Random numbers
+
+Key generation and encapsulation draw random numbers, and both depend on
+them: a key pair generated from predictable numbers is predictable, and so
+is the shared secret of an encapsulation. Decapsulation draws none.
+
+By default the library takes them from the ESP32 hardware generator,
+`esp_fill_random()`. According to the
+[ESP-IDF documentation](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/random.html),
+it produces true random numbers only while at least one of these holds:
+
+- Wi-Fi or Bluetooth is enabled.
+- The SAR ADC entropy source has been enabled with
+  `bootloader_random_enable()` and not yet disabled.
+
+Otherwise its output is pseudo-random only. The library cannot tell which is
+the case, and it never turns the radio or the entropy source on for you.
+**Before you generate a key pair or encapsulate, make sure one of the two
+holds.** With the radio off:
+
+```cpp
+#include <bootloader_random.h>
+
+bootloader_random_enable();
+int ret = MLKEM768::generateKeypair(pk, sk);
+bootloader_random_disable();
+```
+
+Do not call `bootloader_random_enable()` while Wi-Fi, Bluetooth, the ADC or
+(on the ESP32) I2S are in use, and call `bootloader_random_disable()` before
+starting them. Every example turns the entropy source on in the first
+statement of `setup()`.
+
+To use another source, such as a DRBG or a secure element, register it. It
+applies to the three parameter sets:
+
+```cpp
+// Fill out[0..outlen) and return 0; return non-zero on failure
+int mySource(uint8_t *out, size_t outlen, void *context);
+
+mlkem::setRandomSource(mySource, context);
+```
+
+The library uses the bytes as the source returns them, without judging
+them. If the source fails, key generation and encapsulation return
+`MLK_ERR_RNG_FAIL` (-3) and leave their outputs at zero.
+`mlkem_esp32_default_rng()` is the default source, for a source of yours to
+build on. The [mlkem_random_source](examples/mlkem_random_source/) example
+shows both ways.
+
+## Using it from several tasks
+
+The library keeps nothing between calls except the registered random
+source, so tasks can call it at the same time. Three conditions for
+`mlkem::setRandomSource()`:
+
+1. Call it before the tasks that use the library start. It is not
+   synchronized with operations in progress.
+2. The context you give it must stay valid for as long as any task may use
+   the library.
+3. Your source may be called by several tasks at once, and must cope with
+   it, for example with a mutex around a DRBG.
+
+The default source can be called from several tasks: `esp_fill_random()`
+reads the register of the generator, takes no lock and keeps no buffer. One
+detail, from the code of ESP-IDF 5.5: it waits a minimum time between two
+reads of the register, so as not to draw entropy faster than the hardware
+adds it, and that wait is not synchronized, so two processor cores that
+read at the same moment can each take it as served. The library cannot
+change that, because the rest of the firmware reads the same register. A
+program that needs more than that registers a source of its own.
+
+Each task needs its own stack and its own share of the heap; see below. The
+NVS classes are not synchronized: do not use the same namespace from two
+tasks at once.
+
+## Memory and time
+
+All the figures were measured on an ESP32-S3, and were the same with the
+three cores unless a range is given.
+[docs/measurements.md](docs/measurements.md) has every figure and how it
+was measured.
+
+**Working memory.** Each call takes it from the internal heap for the
+length of the call, and wipes it before releasing it. It never comes from
+external PSRAM, because it holds secrets.
+
+| Heap taken, bytes | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
+| --- | --- | --- | --- |
+| Key generation | 5,924 | 10,276 | 15,652 |
+| Encapsulation | 8,592 | 13,456 | 19,344 |
+| Decapsulation | 9,360 | 14,544 | 20,912 |
+| Largest single block | 2,048 | 4,608 | 8,192 |
+
+If the heap does not have it, the call returns `MLK_ERR_OUT_OF_MEMORY` (-2)
+and leaves nothing allocated. The heap must have the largest block in one
+piece.
+
+**Stack.** An operation used up to 4,556 bytes of the stack of its task. A
+stack of 8,192 bytes, which is what the task of `setup()` and `loop()` has,
+is enough: tasks of that size ran every operation, one alone and two at
+once, and were left with at least 3,500 bytes they never used. A task with
+too little stack crashes; it does not get an error.
+
+**Your buffers.** They are yours to place:
+
+| Bytes | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
+| --- | --- | --- | --- |
+| Public key | 800 | 1,184 | 1,568 |
+| Secret key | 1,632 | 2,400 | 3,168 |
+| Ciphertext | 768 | 1,088 | 1,568 |
+| All three | 3,200 | 4,672 | 6,304 |
+
+As local variables of `setup()` or `loop()` they come on top of the 4,556
+bytes above, and with ML-KEM-768 and ML-KEM-1024 that is more than a stack
+of 8,192 bytes holds. Make them `static` or global, or run in a task whose
+stack has room for both.
+
+**Time.** One operation, with the radio off; the range is over the three
+cores:
+
+| | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
+| --- | --- | --- | --- |
+| Key generation | 3.2 to 3.5 ms | 5.1 to 5.6 ms | 7.5 to 8.2 ms |
+| Encapsulation | 3.8 to 4.2 ms | 5.8 to 6.3 ms | 8.4 to 9.1 ms |
+| Decapsulation | 4.5 to 4.9 ms | 6.8 to 7.5 ms | 9.9 to 10.6 ms |
+
+A call returns when the operation is done; it computes all that time.
+
+**Build options.** They apply to the whole build, the library and the
+sketch. With PlatformIO, set them with `build_flags`; with arduino-cli, with
+`--build-property compiler.cpp.extra_flags=...` and
+`--build-property compiler.c.extra_flags=...`, both.
+
+| Option | Effect |
+| --- | --- |
+| `-DMLKEM_ESP32_USE_STACK` | The working memory comes from the stack of the calling task and nothing from the heap, which is how mlkem-native works by default. An operation then needs up to 13,724 bytes of stack for ML-KEM-512, 18,908 for ML-KEM-768 and 25,276 for ML-KEM-1024. Tasks with 17,344, 22,528 and 28,896 bytes, which is 8,192 plus the working memory of the parameter set, were left with at least 3,468 bytes never used. |
+| `-DMLK_CONFIG_SERIAL_FIPS202_ONLY` | An option of mlkem-native: it computes Keccak one state at a time instead of four. On the ESP32-S3 an operation took about 2,000 bytes less stack and no more time. It is off because mlkem-native says to enable it only when it is needed. |
+| `-DMLKEM_ESP32_ALLOC_STATS` | Adds counters of the working memory, for measurements; `mlkem_esp32.h` describes them. Not with `MLKEM_ESP32_USE_STACK`. |
+
+## Key storage in NVS
+
+`MLKEM512_NVS`, `MLKEM768_NVS` and `MLKEM1024_NVS` keep one key pair per
+NVS namespace.
+
+```cpp
+#include <MLKEM768.h>
+#include <MLKEM768_NVS.h>
+
+static uint8_t pk[MLKEM768::PUBLIC_KEY_SIZE];
+static uint8_t sk[MLKEM768::SECRET_KEY_SIZE];
+
+// The key pair of the device: made on the first start, loaded afterwards
+bool loadOrCreate() {
+  mlkem::NvsError error;
+  bool ok = MLKEM768_NVS::hasKeypair("mlkem")
+                ? MLKEM768_NVS::loadKeypair("mlkem", pk, sk, &error)
+                : MLKEM768_NVS::generateAndSave("mlkem", pk, sk, &error);
+  if (!ok) {
+    Serial.println(mlkem::nvsErrorText(error));
+  }
+  return ok;
+}
+```
+
+All methods are static, and `src/MLKEM_NVS.h` documents each one:
+
+```cpp
+bool generateAndSave(const char *ns, uint8_t *pk, uint8_t *sk,
+                     mlkem::NvsError *error = nullptr);
+bool saveSeed(const char *ns, const uint8_t *seed, size_t seedlen,
+              mlkem::NvsError *error = nullptr);
+bool saveKeypair(const char *ns, const uint8_t *pk, size_t pklen,
+                 const uint8_t *sk, size_t sklen,
+                 mlkem::NvsError *error = nullptr);
+bool loadKeypair(const char *ns, uint8_t *pk, uint8_t *sk,
+                 mlkem::NvsError *error = nullptr);
+bool loadPublicKey(const char *ns, uint8_t *pk,
+                   mlkem::NvsError *error = nullptr);
+bool hasKeypair(const char *ns);
+bool eraseKeypair(const char *ns, mlkem::NvsError *error = nullptr);
+```
+
+Each returns `true` on success. `error` receives the reason for a failure,
+and `mlkem::nvsErrorText()` puts it in words. When a call fails, its output
+buffers are zero.
+
+**What is stored.** A single record with a CRC: the 64-byte seed for a key
+pair made by `generateAndSave()` or stored with `saveSeed()`, or the secret
+key for one stored with `saveKeypair()`, which has no seed. The public key
+is not stored; loading gives it back, so the two always belong together.
+`saveKeypair()` stores a pair only after checking that the public key is
+the one the secret key carries and that the two work together. The format
+is in [docs/nvs-format.md](docs/nvs-format.md).
+
+**Replacing a key pair is all or nothing.** After a save that fails or is
+interrupted, loading gives the previous key pair or the new one, never a
+mix. On an ESP32-S3 the board was reset 100 times at random moments while it
+replaced key pairs, with each of the three cores, and no record was found
+missing, damaged or mixed. That shows what resets do. Power cuts, which can
+leave a flash page half written, have not been tested.
+
+**Space.** NVS writes the new value before it erases the old one, so
+replacing a record needs room for both. A save first compares the free NVS
+entries with what its record needs; with fewer, it fails with
+`NvsError::NO_SPACE` and the previous key pair stays in place.
+
+| Record | Size | Free NVS entries a save asks for |
+| --- | --- | --- |
+| Seed, any parameter set | 78 B | 132 |
+| Secret key, ML-KEM-512 | 1,646 B | 181 |
+| Secret key, ML-KEM-768 | 2,414 B | 205 |
+| Secret key, ML-KEM-1024 | 3,182 B | 229 |
+
+Those counts include the page of 126 entries that NVS keeps for itself. The
+default `nvs` partition of the core is 20 KB, five pages of 126 entries,
+shared with Wi-Fi and other libraries. Prefer `generateAndSave()`: its
+record is 21 to 41 times smaller.
+
+**Time and memory.** Loading a key pair stored as its seed generates it
+again: the `mlkem_nvs_storage` example generated and stored an ML-KEM-768
+key pair in 8 ms and loaded it in 6 to 7 ms. On top of the working memory
+of the operations they run, the classes take up to 6.4 KB of internal heap
+for their own buffers, which they wipe before releasing.
+
+**Not encrypted by default.** NVS is plain flash unless
+[NVS encryption](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/storage/nvs_encryption.html)
+is enabled. ESP32 flash encryption does not cover NVS; it has to be enabled
+separately. Without it, anyone who can read the flash can read the key.
+
+**Erasing is not secure erase.** `eraseKeypair()` removes the NVS entry. The
+bytes stay in flash until NVS reuses the page.
+
+## Security
+
+What mlkem-native says about its own code, and what has been checked on an
+ESP32. The two are not the same thing.
+
+**Timing.** mlkem-native's C code is hardened against timing side channels,
+including the ones a compiler introduces, such as KyberSlash and clangover,
+through barriers and constant-time patterns. mlkem-native tests the absence
+of secret-dependent branches, memory accesses and variable-latency
+instructions with `valgrind`, with several compilers and options, on its
+own platforms. That test has not been run on the code the ESP32 compilers
+generate.
+
+**That hardening assumes that multiplying two 32-bit values, with a 32-bit
+or a 64-bit result, takes the same time whatever the values**, and
+mlkem-native warns that some processors do not provide that. This is what
+was found:
+
+- **ESP32-S3**, chip revision v0.2, with the library compiled by GCC 8.4.0,
+  14.2.0 and 15.2.0 (the cores 2.0.17, 3.3.12 and 4.0.0), optimized for
+  size as PlatformIO and arduino-cli do: every multiplication instruction in
+  the compiled library took the same number of cycles for the 18 pairs of
+  operands tried, and the compiled library has no division instruction and
+  calls no arithmetic routine of the compiler's runtime. This is a
+  measurement, not a proof, and it says nothing about another chip, another
+  compiler or other options.
+- **ESP32**: not measured. Its builds have the same instructions.
+- **ESP32-C3**: not measured. It is a different processor, and its builds
+  also have division instructions, which on many processors take a time
+  that depends on the operands; they divide values that are public. That
+  comes from reading the machine code, not from a board.
+
+**Secrets in memory.** mlkem-native wipes its intermediate buffers before
+it returns, and this library wipes the working memory it takes from the
+heap. That does not remove every trace of secret data from the stack. Wipe
+your own secret keys, seeds and shared secrets with `secureZero()`, not with
+`memset()`, which the compiler may remove.
+
+**Out of scope.** mlkem-native targets timing side channels only. Power and
+electromagnetic analysis, microarchitectural side channels and fault
+injection are out of its scope, and of this library's.
+
+**Formal verification.** mlkem-native proves with CBMC that its C code has
+no memory overflow and no integer overflow. Those proofs are run on 64-bit
+systems only and, as mlkem-native states in its `SOUNDNESS.md`, do not
+transfer to 32-bit systems. The ESP32 is a 32-bit system, so they do not
+apply here. What there is instead is tests: mlkem-native runs its functional
+tests on 16-bit, 32-bit and 64-bit platforms, and this project runs
+mlkem-native's tests and the official vectors as a 32-bit program on a PC,
+and mlkem-native's known-answer test on the board. The code of the port
+itself, which is the API, the random source, the allocator and the NVS
+classes, is not formally verified.
+
+**Not FIPS validated.** The library implements FIPS 203 and passes the NIST
+test vectors. It is not a validated module.
+
+**The rest is yours.** The random numbers
+([Random numbers](#random-numbers)); who a public key belongs to
+([About ML-KEM](#about-ml-kem)); and the confidentiality of a key stored in
+flash ([Key storage in NVS](#key-storage-in-nvs)).
 
 ## Tests
+
+The tests are in the repository; the package that is installed holds only
+the library and its examples.
+
+### On a PC
 
 ```
 test/host/run.sh
 ```
 
 Needs Linux, a C compiler, a C++ compiler, binutils, Python 3, git and zip.
-It checks
-that the vendored code is untouched and that the sanitizers of the toolchain
-do stop a faulty program, and then, under AddressSanitizer and
+It checks that the vendored code is untouched and that the sanitizers of the
+toolchain do stop a faulty program, and then, under AddressSanitizer and
 UndefinedBehaviorSanitizer:
 
 - builds and runs mlkem-native's known-answer, functional and unit tests for
@@ -206,18 +753,15 @@ of PlatformIO's `espressif32` platform carry.
 
 ### On a board
 
-`docs/device-test.md` is the procedure for the tests that need a board, and
-`docs/measurements.md` what its last run found: the time, the stack and the
-heap of each operation, how long the multiplications of the processor take,
-and what the key storage does when the board is reset in the middle of a
-save.
+[docs/device-test.md](docs/device-test.md) is the procedure for the tests
+that need a board, and [docs/measurements.md](docs/measurements.md) what its
+last run found: the time, the stack and the heap of each operation, how long
+the multiplications of the processor take, and what the key storage does
+when the board is reset in the middle of a save.
 
-That run was on an ESP32-S3, with each of the three cores. On that chip, a
-multiplication took the same number of cycles for every pair of operands
-tried, which mlkem-native's defence against timing attacks assumes; that is
-a measurement on one chip, not a proof, and it says nothing about the ESP32
-or the ESP32-C3, which have not been measured. The key storage was tested
-against resets, not against power cuts.
+That run was on an ESP32-S3, with each of the three cores. The ESP32 and the
+ESP32-C3 have not run it, and the key storage was tested against resets, not
+against power cuts.
 
 ## Continuous integration and releases
 
@@ -239,7 +783,9 @@ A release is made by CI, not by hand, and nobody pushes a tag:
    uploads the two files, downloads them again and compares them, and only
    then publishes the draft, which is when GitHub creates the tag `vX.Y.Z`.
    The notes are that section of the changelog, the commits since the
-   previous release and the revision of mlkem-native.
+   previous release and the revision of mlkem-native. The lines of each
+   paragraph of the section are joined into one, because GitHub shows
+   every line break of the notes of a release.
 4. The next commit raises the version in both manifests and starts a new
    `## Unreleased` section.
 
@@ -253,10 +799,20 @@ compare it with `SHA256SUMS`.
 
 ## Upstream code
 
-`UPSTREAM.md` records the exact mlkem-native revision, what is vendored, what
-belongs to this port, and how to update.
+[UPSTREAM.md](UPSTREAM.md) records the exact mlkem-native revision, what is
+vendored, what belongs to this port, and how to update.
 
 ## License
 
-Apache-2.0; see `LICENSE`. The vendored mlkem-native code is licensed
-Apache-2.0 OR ISC OR MIT; see `src/LICENSE.mlkem-native`.
+Apache-2.0; see [LICENSE](LICENSE). The vendored mlkem-native code is
+licensed Apache-2.0 OR ISC OR MIT, and its files keep their headers; see
+`src/LICENSE.mlkem-native`.
+
+## Links
+
+- [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), the standard
+- [mlkem-native](https://github.com/pq-code-package/mlkem-native), the
+  implementation this library is built on
+- [mldsa-esp32](https://github.com/NeuraiProject/mldsa-esp32), ML-DSA
+  signatures for ESP32
+- [Changelog](CHANGELOG.md)

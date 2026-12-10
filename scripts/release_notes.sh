@@ -6,7 +6,9 @@
 # Prints, in Markdown:
 #
 #   1. the section of that version in the CHANGELOG.md of the commit: the
-#      changes, explained;
+#      changes, explained. The lines of each paragraph and of each item of
+#      a list are joined into one, because GitHub shows every line break of
+#      the notes of a release and the changelog is wrapped at a fixed width;
 #   2. the commits since the previous release, newest first: those of the
 #      commit that the tag of the previous version does not have. The
 #      previous version is the highest one below <version> that has a tag
@@ -56,6 +58,64 @@ file() {                  # <path>: that file of the commit
 
 # --- 1. The section of the changelog ---
 
+# The lines of a paragraph, or of an item of a list, joined into one. What
+# is not running text is left as it is: code blocks, tables, titles, quotes,
+# rules, link definitions, HTML and lines indented as code. So is a line
+# break that the text asks for, with two spaces or a backslash at the end
+# of a line.
+unwrap() {
+  awk '
+    function flush() {
+      if (open) {
+        print text
+        open = 0
+      }
+    }
+    {
+      line = $0
+      if (fence != "") {                      # inside a code block
+        print line
+        if ((fence == "`" && line ~ /^[ \t]*```+[ \t]*$/) ||
+            (fence == "~" && line ~ /^[ \t]*~~~+[ \t]*$/)) {
+          fence = ""
+        }
+        next
+      }
+      if (line ~ /^[ \t]*(```|~~~)/) {         # a code block begins
+        flush()
+        print line
+        fence = (line ~ /^[ \t]*```/) ? "`" : "~"
+        next
+      }
+      if (line ~ /^[ \t]*$/) {
+        flush()
+        print ""
+        next
+      }
+      if (line ~ /^#/ || line ~ /^[ \t]*[|><]/ || line ~ /^[ \t]*\[[^]]*\]:/ ||
+          line ~ /^[ \t]*(=+|-+|\*\*\*+|___+)[ \t]*$/ ||
+          (!open && line ~ /^(    |\t)/)) {
+        flush()
+        print line
+        next
+      }
+      if (line ~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/) {
+        flush()                               # an item of a list begins
+      }
+      if (open) {
+        sub(/^[ \t]+/, "", line)
+        text = text " " line
+      } else {
+        text = line
+        open = 1
+      }
+      if (line ~ /(  |\\)$/) {
+        flush()                               # a line break that was asked for
+      }
+    }
+    END { flush() }'
+}
+
 # From the line after its title to the next title of the same level, without
 # the empty lines at both ends.
 section=$(file CHANGELOG.md | awk -v version="$version" '
@@ -69,7 +129,7 @@ section=$(file CHANGELOG.md | awk -v version="$version" '
     empty = 0
     seen = 1
     print
-  }')
+  }' | unwrap)
 [ -n "$section" ] ||
   fail "the changelog of the commit has no section '## $version - <date>' with text"
 

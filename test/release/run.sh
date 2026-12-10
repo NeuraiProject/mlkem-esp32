@@ -59,8 +59,9 @@
 #   14. --dry-run changes nothing
 #   15. two pushes before CI gets to the first one
 #   16. what check_version.sh accepts and refuses
-#   17. what release_notes.sh refuses; and notes written again later are
-#       the same
+#   17. what release_notes.sh refuses; notes written again later are the
+#       same; and the lines of a paragraph of the changelog are joined in
+#       the notes, with everything that is not running text left as it is
 #   18. every call to gh made to fail in turn, once before it takes effect
 #       and once after, in three situations: leftover drafts and no tag; a
 #       tag and no release; a release without its files. No failure leaves
@@ -928,7 +929,7 @@ for file in library.properties library.json README.md UPSTREAM.md; do
 done
 end
 
-begin "17. what release_notes.sh refuses; notes written again later are the same"
+begin "17. what release_notes.sh refuses; notes written again are the same; wrapped lines are joined"
 new_world notes
 date_first_version
 ci
@@ -957,6 +958,126 @@ git -C "$dev" tag v0.10.0 "$c2"
 grep -q -x -F -e "Since [v0.10.0]($url/releases/tag/v0.10.0): $url/compare/v0.10.0...v0.11.0" "$world/again" ||
   fail "the notes of 0.11.0 do not take v0.10.0 as the previous release"
 ok
+# GitHub shows every line break of the notes of a release, and a changelog
+# is wrapped at a fixed width: the lines of a paragraph and of an item of a
+# list are joined into one. The rest is left as it is.
+set_version 0.12.0
+cat > "$dev/CHANGELOG.md" << 'EOF'
+# Changelog
+
+## 0.12.0 - 2026-03-02
+
+A paragraph that the changelog
+wraps at a fixed width, in
+three lines.
+
+### Added, with a title that is not joined
+to this line.
+
+- An item of a list that goes on
+  in a second line, with `code`.
+- A short one.
+  - An item inside it, which also
+    goes on.
+1. A numbered item
+   in two lines.
+* A line that starts with a number, such as
+  4.0.0, is not a numbered item, and
+  -1 is not an item either.
+
+A line that ends with two spaces  
+keeps its break, and so does one with a backslash\
+at its end.
+
+```
+code is   left
+  as it is,
+
+- with its lists
+```
+
+~~~
+and so is this
+~~~
+
+| A table | is left |
+| --- | --- |
+| as it | is |
+
+> A quote
+> too.
+
+    indented code
+    as well
+
+[a link]: https://example.invalid/defined
+here
+
+A paragraph before a rule
+---
+<details>
+HTML
+</details>
+Last paragraph,
+in two lines.
+
+## 0.11.0 - 2026-03-01
+
+### Added
+
+- Eleventh.
+EOF
+commit "Release 0.12.0"
+cat > "$world/expected" << 'EOF'
+A paragraph that the changelog wraps at a fixed width, in three lines.
+
+### Added, with a title that is not joined
+to this line.
+
+- An item of a list that goes on in a second line, with `code`.
+- A short one.
+  - An item inside it, which also goes on.
+1. A numbered item in two lines.
+* A line that starts with a number, such as 4.0.0, is not a numbered item, and -1 is not an item either.
+
+A line that ends with two spaces  
+keeps its break, and so does one with a backslash\
+at its end.
+
+```
+code is   left
+  as it is,
+
+- with its lists
+```
+
+~~~
+and so is this
+~~~
+
+| A table | is left |
+| --- | --- |
+| as it | is |
+
+> A quote
+> too.
+
+    indented code
+    as well
+
+[a link]: https://example.invalid/defined
+here
+
+A paragraph before a rule
+---
+<details>
+HTML
+</details>
+Last paragraph, in two lines.
+
+EOF
+"$dev/scripts/release_notes.sh" 0.12.0 | sed '/^## Commits$/,$d' > "$world/again"
+same "the section of 0.12.0 in its notes is not the expected one" "$world/expected" "$world/again"
 notes_refuses() {         # <what it says> <argument>...
   said=$1
   shift
@@ -1099,11 +1220,17 @@ ci
 expect_status 0
 expect_output "published v$version, on commit $last"
 expect_complete "$version" "$last"
-# The notes start with the text of that section.
+# The notes start with the text of that section, and have every word of it,
+# in order: only its line breaks change.
 first=$(awk '/^## / { n++; next } n == 1 && NF { print; exit }' "$dev/CHANGELOG.md")
-[ -n "$first" ] && [ "$(sed -n 1p "$(release_dir "v$version")/notes")" = "$first" ] ||
+notes_first=$(sed -n 1p "$(release_dir "v$version")/notes")
+[ -n "$first" ] && [ "${notes_first#"$first"}" != "$notes_first" ] ||
   fail "the notes do not start with the first line of the section: $first"
 ok
+words() { awk '{ for (i = 1; i <= NF; i++) print $i }'; }
+awk '/^## / { n++; next } n == 1' "$dev/CHANGELOG.md" | words > "$world/words"
+sed '/^## Commits$/,$d' "$(release_dir "v$version")/notes" | words > "$world/words-notes"
+same "the notes do not have the words of the section" "$world/words" "$world/words-notes"
 end
 
 begin "20. the command lines, as the real GitHub CLI takes them"

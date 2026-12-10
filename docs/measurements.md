@@ -191,10 +191,9 @@ The ESP32 has the same instructions in its builds, and has not been
 measured. The ESP32-C3 is a different processor: its builds use `mul` and
 `mulhu`, and also the division instructions `divu` and `remu`, which on
 many processors take a time that depends on the operands. They divide
-values that are public:
-the length of an output by the rate of SHAKE-256, with every compiler, and
-with GCC 8.4.0 also the index of an entry of the public matrix by its rank.
-None of that has run on a board.
+values that are public: the length of an output by the rate of SHAKE-256,
+with every compiler, and with GCC 8.4.0 also the index of an entry of the
+public matrix by its rank. None of that has run on a board.
 
 ## Key storage in NVS
 
