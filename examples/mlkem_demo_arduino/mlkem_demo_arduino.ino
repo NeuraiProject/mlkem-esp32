@@ -214,8 +214,11 @@ void setup() {
 
   Serial.begin(115200);
   delay(1000);
-  if (xTaskCreate(demoTask, "mlkem-demo", TASK_STACK_BYTES, NULL, 1, NULL) !=
-      pdPASS) {
+  // On the processor core this sketch runs on: a task on the other core of
+  // a chip with two loses part of what it prints when Serial is the USB
+  // port of the chip and the Arduino core is 2.0.x.
+  if (xTaskCreatePinnedToCore(demoTask, "mlkem-demo", TASK_STACK_BYTES, NULL, 1,
+                              NULL, xPortGetCoreID()) != pdPASS) {
     Serial.println("ERROR: could not create the demo task");
     bootloader_random_disable();
   }

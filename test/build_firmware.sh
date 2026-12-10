@@ -17,6 +17,12 @@
 #     coexist_mldsa, every environment their platformio.ini has for the
 #     board. That includes the builds with the working memory on the stack
 #     (MLKEM_ESP32_USE_STACK) and with the serial Keccak;
+#   - for every build of bench_device, the report of
+#     test/bench_device/multiplications.py: the multiplication instructions
+#     in the code of the library must all be in the functions that firmware
+#     measures on the board, and the library must have no division outside
+#     the functions where one is expected, nor call an arithmetic routine of
+#     the compiler's runtime. The reports are kept in <dir>/logs;
 #   - the sketches of examples/, each one as a project of its own against
 #     src/ (pio ci), with -Wall -Wextra; and mlkem_test_vectors a second
 #     time with MLKEM_ESP32_USE_STACK.
@@ -52,9 +58,9 @@
 #   platformio/espressif32@9.0.0    core 4.0.0
 #
 # Needs PlatformIO: the command named by PIO, or pio, or the one of
-# ~/.platformio/penv. Network: PlatformIO downloads the platform and the
-# toolchains the first time, and coexist_mldsa takes mldsa-esp32 from
-# GitHub.
+# ~/.platformio/penv; and python3 (PYTHON names another). Network:
+# PlatformIO downloads the platform and the toolchains the first time, and
+# coexist_mldsa takes mldsa-esp32 from GitHub.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -119,7 +125,10 @@ PLATFORMIO_BUILD_CACHE_DIR=$out/cache
 export PLATFORMIO_BUILD_CACHE_DIR
 
 builds=0
+reports=0
 failures=""
+python=${PYTHON:-python3}
+core_dir=$("$pio" system info | sed -n 's/^PlatformIO Core Directory  *//p')
 
 # Print the warnings of a build log that count. A compiler warning starts
 # with the file it is in; the ones in PlatformIO's packages and in
@@ -156,6 +165,35 @@ build() {                 # <name> <command...>
   echo "[ OK ] $build_name ($(($(date +%s) - build_start)) s)"
 }
 
+# The report of multiplications.py for one build of bench_device, which is
+# still in its build directory.
+multiplications() {       # <board> <environment>
+  report_name="multiplications-$2"
+  report_log="$out/logs/$report_name.txt"
+  reports=$((reports + 1))
+  case $1 in
+    esp32dev) objdump=xtensa-esp32-elf-objdump ;;
+    esp32-s3-devkitc-1) objdump=xtensa-esp32s3-elf-objdump ;;
+    *) objdump=riscv32-esp-elf-objdump ;;
+  esac
+  objdump=$(find "$core_dir/packages" -path '*/bin/*' -name "$objdump" | head -n 1)
+  elf="$out/bench_device/build/$2/firmware.elf"
+  library=$(find "$out/bench_device/build/$2" -name 'libmlkem-esp32.a' | head -n 1)
+  if [ -z "$objdump" ] || [ ! -f "$elf" ] || [ -z "$library" ]; then
+    echo "[FAIL] $report_name: objdump '$objdump', firmware '$elf' or library '$library' not found"
+    failures="$failures $report_name"
+    return 0
+  fi
+  if "$python" -B "$root/test/bench_device/multiplications.py" --objdump "$objdump" \
+    --firmware "$elf" --library "$library" > "$report_log" 2>&1; then
+    echo "[ OK ] $report_name: $(grep -c -E '^  [^ ]+ +[0-9]+  measured  ' "$report_log") multiplication instructions in the library, all measured"
+  else
+    echo "[FAIL] $report_name"
+    grep -E '^(NOT COVERED|[^ ].*:)' "$report_log" | head -n 20 | sed 's/^/         /'
+    failures="$failures $report_name"
+  fi
+}
+
 # The environments a project has for a board: the one named like the board
 # and those named <board>-<something>.
 environments() {          # <project> <board>
@@ -178,6 +216,15 @@ for board in $boards; do
     # shellcheck disable=SC2086
     PLATFORMIO_WORKSPACE_DIR="$out/$project" \
       build "$project-$board" "$pio" run -d "$root/test/$project" $options
+    if [ "$project" = bench_device ]; then
+      case " $failures " in
+        *" $project-$board "*) ;;
+        *)
+          for env in $envs; do
+            multiplications "$board" "$env"
+          done ;;
+      esac
+    fi
     rm -rf "$out/$project/build"
   done
 
@@ -207,7 +254,6 @@ cat "$out"/logs/*.log |
 
 # The version of the Arduino core, from the header in which the core states
 # it: the names of PlatformIO's packages encode it in more than one way.
-core_dir=$("$pio" system info | sed -n 's/^PlatformIO Core Directory  *//p')
 version_header="$core_dir/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h"
 core=""
 if [ -f "$version_header" ]; then
@@ -226,7 +272,7 @@ fi
 
 echo
 if [ -n "$failures" ]; then
-  echo "FAILED: $(echo "$failures" | wc -w) of $builds builds:$failures" >&2
+  echo "FAILED: $(echo "$failures" | wc -w) of $builds builds and $reports reports:$failures" >&2
   exit 1
 fi
-echo "ALL BUILT: $builds builds"
+echo "ALL BUILT: $builds builds, and $reports reports on the multiplications"

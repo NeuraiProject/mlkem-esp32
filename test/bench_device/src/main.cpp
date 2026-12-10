@@ -18,13 +18,18 @@
  *
  * 2. The times again with Wi-Fi on.
  *
- * 3. The cycles of a 32-bit multiplication, with a 32-bit and with a 64-bit
- *    result, for operands of very different sizes. mlkem-native's defence
- *    against timing attacks assumes that this multiplication takes the same
- *    time whatever its operands. The functions measured are bench_mul32 and
- *    bench_mul64: what they are made of is read from the disassembly of the
- *    firmware, not from here. This is a measurement on one chip with one
- *    compiler, not a proof.
+ * 3. The cycles of the multiplications ML-KEM is made of, for operands of
+ *    very different sizes. mlkem-native's defence against timing attacks
+ *    assumes that a multiplication takes the same time whatever its
+ *    operands. Six are measured, the bench_* functions below: 32 x 32 bits
+ *    with a 32-bit and with a 64-bit result, 16 x 16 bits unsigned and
+ *    signed, a sum of two signed 16 x 16 products, and the multiplication
+ *    of two coefficients modulo q as mlkem-native writes it. What each one
+ *    is made of depends on the chip and on the compiler, so it is read from
+ *    the disassembly of the firmware, not from here: multiplications.py
+ *    prints it, and checks that every multiplication instruction in the
+ *    code of the library is one of those measured. This is a measurement on
+ *    one chip with one compiler, not a proof.
  *
  * Lines that start with [PASS] or [FAIL] are checks; the rest are figures.
  * The verdict of the checks is repeated on the serial port (115200).
@@ -276,56 +281,87 @@ static void measureAll(bool withMemory) {
 extern "C" {
 /* In RAM, so that the flash cache plays no part. Not inlined and called
  * through a pointer, so that every call is a multiplication made at run
- * time with the operands given. */
+ * time with the operands given. The 16-bit ones take their operands from
+ * the low halves of a and b; the sum of two products, from both halves. */
 uint32_t bench_mul32(uint32_t a, uint32_t b);
-uint64_t bench_mul64(uint32_t a, uint32_t b);
+uint32_t bench_mul64(uint32_t a, uint32_t b);
+uint32_t bench_mul16u(uint32_t a, uint32_t b);
+uint32_t bench_mul16s(uint32_t a, uint32_t b);
+uint32_t bench_mac16s(uint32_t a, uint32_t b);
+uint32_t bench_fqmul(uint32_t a, uint32_t b);
 
+/* 32 x 32 bits, the low 32 bits of the product. */
 IRAM_ATTR __attribute__((noinline)) uint32_t bench_mul32(uint32_t a,
                                                          uint32_t b) {
   return a * b;
 }
 
-IRAM_ATTR __attribute__((noinline)) uint64_t bench_mul64(uint32_t a,
+/* 32 x 32 bits, the whole 64-bit product: both halves are returned, mixed. */
+IRAM_ATTR __attribute__((noinline)) uint32_t bench_mul64(uint32_t a,
                                                          uint32_t b) {
-  return (uint64_t)a * b;
+  uint64_t product = (uint64_t)a * b;
+  return (uint32_t)product ^ (uint32_t)(product >> 32);
+}
+
+/* 16 x 16 bits, unsigned. */
+IRAM_ATTR __attribute__((noinline)) uint32_t bench_mul16u(uint32_t a,
+                                                          uint32_t b) {
+  return (uint32_t)(uint16_t)a * (uint16_t)b;
+}
+
+/* 16 x 16 bits, signed: the product of two coefficients. */
+IRAM_ATTR __attribute__((noinline)) uint32_t bench_mul16s(uint32_t a,
+                                                          uint32_t b) {
+  return (uint32_t)((int32_t)(int16_t)a * (int16_t)b);
+}
+
+/* The sum of two signed 16 x 16 products, as in the multiplication of two
+ * polynomials: where the chip has a multiply-and-accumulate instruction,
+ * this is where the compiler uses it. */
+IRAM_ATTR __attribute__((noinline)) uint32_t bench_mac16s(uint32_t a,
+                                                          uint32_t b) {
+  int32_t sum = (int32_t)(int16_t)a * (int16_t)b;
+  sum += (int32_t)(int16_t)(a >> 16) * (int16_t)(b >> 16);
+  return (uint32_t)sum;
+}
+
+/* The multiplication of two coefficients modulo q = 3329, with the
+ * arithmetic of mlkem-native (mlk_fqmul in src/poly.c, which is
+ * mlk_montgomery_reduce of src/poly.h on a signed 16 x 16 product): the
+ * operation the number-theoretic transform is made of. */
+IRAM_ATTR __attribute__((noinline)) uint32_t bench_fqmul(uint32_t a,
+                                                         uint32_t b) {
+  int32_t product = (int32_t)(int16_t)a * (int16_t)b;
+  uint16_t inverted = (uint16_t)((uint16_t)product * 62209u);
+  int32_t reduced = product - (int32_t)(int16_t)inverted * 3329;
+  return (uint32_t)(reduced >> 16);
 }
 }
+
+typedef uint32_t (*Multiplication)(uint32_t, uint32_t);
 
 static const unsigned MUL_CALLS = 1000;
 static const unsigned MUL_RUNS = 50;
 static portMUX_TYPE mulLock = portMUX_INITIALIZER_UNLOCKED;
-static uint32_t (*volatile mul32)(uint32_t, uint32_t) = bench_mul32;
-static uint64_t (*volatile mul64)(uint32_t, uint32_t) = bench_mul64;
-static volatile uint32_t sink32;
-static volatile uint64_t sink64;
+static volatile Multiplication measured;
+static volatile uint32_t sink;
 
 /* Cycles of MUL_CALLS calls with interrupts off. */
-static IRAM_ATTR uint32_t cyclesOf32(uint32_t a, uint32_t b) {
+static IRAM_ATTR uint32_t cyclesOf(uint32_t a, uint32_t b) {
   portENTER_CRITICAL(&mulLock);
   uint32_t start = cycleCount();
   for (unsigned i = 0; i < MUL_CALLS; i++) {
-    sink32 = mul32(a, b);
+    sink = measured(a, b);
   }
   uint32_t cycles = cycleCount() - start;
   portEXIT_CRITICAL(&mulLock);
   return cycles;
 }
 
-static IRAM_ATTR uint32_t cyclesOf64(uint32_t a, uint32_t b) {
-  portENTER_CRITICAL(&mulLock);
-  uint32_t start = cycleCount();
-  for (unsigned i = 0; i < MUL_CALLS; i++) {
-    sink64 = mul64(a, b);
-  }
-  uint32_t cycles = cycleCount() - start;
-  portEXIT_CRITICAL(&mulLock);
-  return cycles;
-}
-
-static void measureMultiplication(const char *name,
-                                  uint32_t (*cyclesOf)(uint32_t, uint32_t)) {
-  /* Operands of very different sizes, zeros and ones, and the constants
-   * ML-KEM multiplies by (q = 3329 and its inverse modulo 2^16). */
+static void measureMultiplication(const char *name, Multiplication function) {
+  /* Operands of very different sizes, zeros and ones, the largest and the
+   * most negative values of 16 and of 32 bits, and the constants ML-KEM
+   * multiplies by (q = 3329 = 0x0d01 and its inverse modulo 2^16, 0xf301). */
   static const uint32_t operands[][2] = {
       {0x00000000, 0x00000000}, {0x00000001, 0x00000001},
       {0x00000003, 0x00000005}, {0x0000FFFF, 0x0000FFFF},
@@ -333,9 +369,12 @@ static void measureMultiplication(const char *name,
       {0xFFFFFFFF, 0x00000001}, {0x00000001, 0xFFFFFFFF},
       {0x80000000, 0x80000000}, {0x12345678, 0x9ABCDEF0},
       {0x00000D01, 0x7FFFFFFF}, {0x0000F301, 0x0000FFFF},
-      {0x00000000, 0xFFFFFFFF}, {0xAAAAAAAA, 0x55555555}};
+      {0x00000000, 0xFFFFFFFF}, {0xAAAAAAAA, 0x55555555},
+      {0x80008000, 0x80008000}, {0x7FFF7FFF, 0x7FFF7FFF},
+      {0x0D010D01, 0xF301F301}, {0x7FFF8000, 0x80007FFF}};
   uint32_t lowest = UINT32_MAX, highest = 0;
 
+  measured = function;
   cyclesOf(1, 1); /* once before measuring */
   for (const uint32_t *pair : operands) {
     uint32_t shortest = UINT32_MAX, longest = 0;
@@ -348,7 +387,7 @@ static void measureMultiplication(const char *name,
         longest = cycles;
       }
     }
-    Serial.printf("%s 0x%08lx * 0x%08lx: %lu to %lu cycles for %u calls "
+    Serial.printf("%s 0x%08lx, 0x%08lx: %lu to %lu cycles for %u calls "
                   "(%u runs)\n",
                   name, (unsigned long)pair[0], (unsigned long)pair[1],
                   (unsigned long)shortest, (unsigned long)longest, MUL_CALLS,
@@ -462,9 +501,13 @@ void setup() {
   WiFi.mode(WIFI_OFF);
 
   Serial.println();
-  Serial.println("--- 32-bit multiplication ---");
-  measureMultiplication("mul32 (32-bit result)", cyclesOf32);
-  measureMultiplication("mul64 (64-bit result)", cyclesOf64);
+  Serial.println("--- Multiplications ---");
+  measureMultiplication("mul32 (32 x 32 -> 32)", bench_mul32);
+  measureMultiplication("mul64 (32 x 32 -> 64)", bench_mul64);
+  measureMultiplication("mul16u (16 x 16 -> 32, unsigned)", bench_mul16u);
+  measureMultiplication("mul16s (16 x 16 -> 32, signed)", bench_mul16s);
+  measureMultiplication("mac16s (sum of two signed 16 x 16)", bench_mac16s);
+  measureMultiplication("fqmul (two coefficients modulo q)", bench_fqmul);
 
   Serial.println();
   printSummary();

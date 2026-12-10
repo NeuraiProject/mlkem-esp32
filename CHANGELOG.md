@@ -4,8 +4,9 @@ Changes to the mlkem library for ESP32, newest first.
 
 ## Unreleased
 
-Work towards the first release, 0.1.0. Nothing has been published yet, and
-nothing has been tested on a real board yet.
+Work towards the first release, 0.1.0. Nothing has been published yet. The
+tests on a board have run on an ESP32-S3; no ESP32 and no ESP32-C3 has run
+them.
 
 ### Added
 
@@ -97,8 +98,7 @@ nothing has been tested on a real board yet.
   text is compared byte by byte with the output of `gen_KAT.c`, it is made
   to stop at every point where it can fail, and copies with one bit of
   their data changed must fail.
-- Firmware for the tests on a board, compiled but not yet run:
-  `test/build_variants`, `test/bench_device`, `test/nvs_device` with
+- Firmware for the tests on a board: `test/build_variants`, `test/bench_device`, `test/nvs_device` with
   `reboots.py`, which resets the board in the middle of a save and checks
   what loads afterwards, and `test/coexist_mldsa`, which uses this library
   and mldsa-esp32 in one program. `test/build_firmware.sh` builds them and
@@ -132,9 +132,34 @@ nothing has been tested on a real board yet.
   with PlatformIO, the checks of the sources, and the release.
 - `scripts/lint.sh`: the syntax of the shell scripts, ShellCheck, and the
   Python files.
+- The tests on a board, run on an ESP32-S3 with the cores 2.0.17, 3.3.12
+  and 4.0.0. `docs/device-test.md` is the procedure and
+  `docs/measurements.md` the results: the time, the stack and the heap of
+  each operation; the working memory, which is exactly what mlkem-native
+  declares; the known-answer test of mlkem-native from the installed ZIP;
+  and the key storage through 100 resets in the middle of saves with each
+  core, which shows what resets do and not what power cuts do.
+- `test/bench_device` measures the cycles of six multiplications for 18
+  pairs of operands, and `test/bench_device/multiplications.py` reads the
+  machine code to tell which instructions those are and whether the library
+  uses any other. On the ESP32-S3 every multiplication instruction of the
+  library is measured, and each took the same number of cycles for every
+  pair of operands. `test/build_firmware.sh` makes that report for every
+  build of `test/bench_device`, and fails if the library has a
+  multiplication that is not measured.
+- `test/serial_log.py` records what a board prints from its reset until a
+  given line.
+- The host tests also run the self-tests of `reboots.py` and
+  `multiplications.py`, and repeat the tests that depend on how the library
+  is compiled with mlkem-native's option `MLK_CONFIG_SERIAL_FIPS202_ONLY`,
+  which `docs/measurements.md` gives figures for.
 
 ### Changed
 
+- The examples and the test firmware that print from a task of their own
+  create it on the processor core the sketch runs on. With the Arduino core
+  2.0.17 and `Serial` on the USB port of the chip, a task on the other core
+  lost part of what it printed.
 - The PlatformIO package holds the same files as the ZIP. `library.json`
   now lists what is exported; before, it listed what was left out, and
   `.gitignore` and `UPSTREAM.sha256` got in.

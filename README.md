@@ -8,8 +8,8 @@ vendored without modification.
 
 ## Status
 
-**Under development. There is no release yet, and nothing has been tested on
-a real board: do not use it yet.** What the repository holds today:
+**Under development. There is no release yet: do not use it yet.** What the
+repository holds today:
 
 - the cryptographic core, mlkem-native v2.1.0, and the build configuration
   that puts the three parameter sets in one library;
@@ -33,15 +33,16 @@ a real board: do not use it yet.** What the repository holds today:
   NIST and Wycheproof test vectors, and tests of the API, of its failure
   paths, of its use from several threads and of the key storage, against a
   stand-in for NVS;
-- the firmware of the tests that need a board, which so far has only been
-  compiled, and a test of the package that the Arduino IDE and PlatformIO
-  install;
+- the tests that need a board, which have run on an ESP32-S3 with each of
+  those three cores, and a test of the package that the Arduino IDE and
+  PlatformIO install. No ESP32 and no ESP32-C3 has run them: for those two
+  chips the code has only been compiled;
 - continuous integration, which runs all of the above on every push, and
   the scripts with which it publishes a release. They have been tested
   against a stand-in for GitHub, and have published nothing yet.
 
-Still to come before version 0.1.0: the tests on real boards. `CHANGELOG.md`
-follows the progress.
+Still to come before version 0.1.0: the documentation of the API and of the
+format of the keys stored in NVS. `CHANGELOG.md` follows the progress.
 
 ## Examples
 
@@ -124,10 +125,13 @@ UndefinedBehaviorSanitizer:
   checkout, and every call to GitHub made to fail in turn, to see that no
   failure leaves a tag without its complete release and that the next run
   completes it;
+- runs, without a board, the scripts that judge the tests on a board:
+  `reboots.py` against simulated boards that behave well and badly, and
+  `multiplications.py` against disassembly written for the purpose;
 - repeats the tests that depend on how the library is compiled with the
-  working memory on the stack (`MLKEM_ESP32_USE_STACK`), and again as a
-  32-bit program, where pointers and `size_t` have the size they have on an
-  ESP32.
+  working memory on the stack (`MLKEM_ESP32_USE_STACK`), with mlkem-native's
+  option `MLK_CONFIG_SERIAL_FIPS202_ONLY`, and again as a 32-bit program,
+  where pointers and `size_t` have the size they have on an ESP32.
 
 The test vectors and kyber-py are not in the repository. `scripts/pinned.py`
 downloads them the first time into `test/.cache`, each from a pinned
@@ -179,9 +183,15 @@ and nothing is flashed.
   `reboots.py`, which resets the board in the middle of a save) and
   `test/coexist_mldsa` (this library and
   [mldsa-esp32](https://github.com/NeuraiProject/mldsa-esp32) in one
-  program). A warning in a file of this repository is a failure. It builds
-  with the `espressif32` platform that PlatformIO has installed, and
-  `--core` names the Arduino core that the build must have used.
+  program). A warning in a file of this repository is a failure. For each
+  build of `test/bench_device` it also reads the machine code, with
+  `test/bench_device/multiplications.py`: every multiplication instruction
+  in the code of the library must be in one of the functions whose time that
+  firmware measures, and the library must not divide, except public values
+  in two known places, nor call an arithmetic routine of the compiler's
+  runtime. It builds with the `espressif32` platform that PlatformIO has
+  installed, and `--core` names the Arduino core that the build must have
+  used.
 - `test/package/run.sh` builds the release ZIP with `scripts/package.sh`,
   twice, and the two must be the same file; installs it with arduino-cli
   into an empty sketchbook, as the Arduino IDE does with "Add .ZIP Library",
@@ -193,6 +203,21 @@ The firmware has been built with PlatformIO, and the examples of the
 installed ZIP with arduino-cli, for three versions of the Arduino core for
 the ESP32: 2.0.17, 3.3.12 and 4.0.0, which versions 6.13.0, 8.0.0 and 9.0.0
 of PlatformIO's `espressif32` platform carry.
+
+### On a board
+
+`docs/device-test.md` is the procedure for the tests that need a board, and
+`docs/measurements.md` what its last run found: the time, the stack and the
+heap of each operation, how long the multiplications of the processor take,
+and what the key storage does when the board is reset in the middle of a
+save.
+
+That run was on an ESP32-S3, with each of the three cores. On that chip, a
+multiplication took the same number of cycles for every pair of operands
+tried, which mlkem-native's defence against timing attacks assumes; that is
+a measurement on one chip, not a proof, and it says nothing about the ESP32
+or the ESP32-C3, which have not been measured. The key storage was tested
+against resets, not against power cuts.
 
 ## Continuous integration and releases
 

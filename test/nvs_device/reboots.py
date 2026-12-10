@@ -394,7 +394,10 @@ def run(board, only, count, rng, max_delay, log):
     except Inconclusive as inconclusive:
         test.note(f"NOT CONCLUSIVE: {inconclusive}")
         return 2
-    test.note("PASSED. This shows what resets do, not what power cuts do.")
+    if only == "functional":
+        test.note("PASSED.")
+    else:
+        test.note("PASSED. This shows what resets do, not what power cuts do.")
     return 0
 
 

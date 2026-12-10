@@ -137,8 +137,9 @@ void setup() {
   mlkem::setRandomSource(countingSource, &kemSourceCalls);
   mldsa::setRandomSource(countingSource, &dsaSourceCalls);
 
-  if (xTaskCreate(testTask, "coexist", TASK_STACK_BYTES, NULL, 1, NULL) !=
-      pdPASS) {
+  /* On the processor core this runs on: see examples/mlkem_test_vectors. */
+  if (xTaskCreatePinnedToCore(testTask, "coexist", TASK_STACK_BYTES, NULL, 1,
+                              NULL, xPortGetCoreID()) != pdPASS) {
     Serial.println("[FAIL] could not create the test task");
     failures++;
     finished = true;

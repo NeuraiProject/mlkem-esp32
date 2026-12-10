@@ -57,10 +57,18 @@
 #                    against repositories made on the spot and a stand-in
 #                    for the GitHub CLI, what is published and when, and
 #                    what every failure half way leaves behind
-#  17. stack build   blocks A and B and steps 4, 6, 8, 9, 11 and 12 again
+#  17. board scripts the scripts that judge the tests on a board, without a
+#                    board: reboots.py against simulated boards that behave
+#                    well and badly, and multiplications.py against
+#                    disassembly written for the purpose
+#  18. stack build   blocks A and B and steps 4, 6, 8, 9, 11 and 12 again
 #                    with the working memory on the stack
 #                    (MLKEM_ESP32_USE_STACK)
-#  18. 32 bits       the same again as a 32-bit program (-m32): pointers and
+#  19. serial Keccak the same again with MLK_CONFIG_SERIAL_FIPS202_ONLY, the
+#                    option of mlkem-native that docs/measurements.md gives
+#                    figures for: the matrix is sampled with one Keccak at a
+#                    time
+#  20. 32 bits       the same again as a 32-bit program (-m32): pointers and
 #                    size_t of the size they have on an ESP32
 #
 #   test/host/run.sh [build-dir]
@@ -681,8 +689,24 @@ echo "left for the platform: $(tr '\n' ' ' < "$sym/platform")"
 step "release"
 PYTHON="$python" "$root/test/release/run.sh" "$out/release" || fail "release"
 
+step "board scripts"
+# board_script <script>: its --self-test; only its verdict is shown.
+board_script() {
+  "$python" -B "$root/$1" --self-test > "$out/board-scripts.log" 2>&1 || {
+    cat "$out/board-scripts.log"
+    fail "self-test of $1"
+  }
+  echo "$1: $(tail -n 1 "$out/board-scripts.log")"
+}
+board_script test/nvs_device/reboots.py
+board_script test/bench_device/multiplications.py
+
 prefix="stack build: "
 variant "$out/stack" "-DMLKEM_ESP32_USE_STACK"
+prefix=""
+
+prefix="serial Keccak: "
+variant "$out/serial" "-DMLK_CONFIG_SERIAL_FIPS202_ONLY"
 prefix=""
 
 prefix="32 bits: "
