@@ -49,8 +49,12 @@ of it, so the count is the most the record can take.
 
 NVS writes a new value before it erases the old one, and replaces one entry
 at a time. With the whole key pair in one entry, a save that is interrupted
-or fails leaves the previous key pair or the new one. With two entries it
-could leave half of each.
+or fails cannot leave half of one key pair and half of another, as it could
+with two entries.
+
+It is meant to leave the previous key pair or the new one. With the NVS of
+ESP-IDF v5.5 and v6.1 (Arduino cores 3.3.12 and 4.0.0) it can also leave
+none, in two ways: see "What NVS does not give you".
 
 ## Saving
 
@@ -71,7 +75,9 @@ could leave half of each.
    erased only after the new one is written. The count is an estimate that
    keeps away from writes that cannot fit; NVS has the last word.
 4. The record is written with one call, and read back and compared. A
-   difference, or a refusal of NVS, is `WRITE_FAILED`.
+   difference, or a refusal of NVS, is `WRITE_FAILED`. By then NVS has
+   erased the previous record, so after `WRITE_FAILED` the namespace may
+   hold none.
 
 `generateAndSave()` asks the random source for the 64 bytes of the seed in
 one request, as key generation does, generates the key pair from them and
@@ -120,8 +126,18 @@ loaded on an ESP32-S3 by firmware built with each of the other two; see
 - **Secure erase.** `eraseKeypair()` removes the entry. The bytes stay in
   flash until NVS reuses the page, and so do those of a record that a save
   replaces.
-- **Protection from power cuts that has been tested.** On an ESP32-S3 the
-  record survived 100 resets in the middle of saves with each of three
-  cores, and after each one the key pair was the previous one or the new
-  one. A reset is not a power cut, which can leave a flash page half
-  written, and power cuts have not been tested; see `docs/measurements.md`.
+- **A replacement that always leaves a key pair.** With the Arduino cores
+  3.3.12 and 4.0.0, a reset in the middle of a save that replaces a record
+  left the namespace with no record in 3 of 250 resets on an ESP32-C3. NVS
+  itself erased the old value when it started again; the record was never
+  found damaged. It did not happen with core 2.0.17 in 500 resets.
+  `docs/measurements.md` has the runs and the cause.
+- **A flash page that is sound after an erase was interrupted.** On an
+  ESP32-P4, a reset stopped the erase of a page that NVS was reclaiming.
+  NVS found the page blank when it started again and used it as it was, and
+  data written to it later did not read back right. Twice in 522 resets a
+  save was refused with `WRITE_FAILED` for that, and the previous record
+  was gone as well. `docs/measurements.md` has this too.
+- **Protection from power cuts that has been tested.** A reset is not a
+  power cut, which can leave a flash page half written, and power cuts have
+  not been tested.

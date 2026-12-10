@@ -35,10 +35,11 @@ and follows these steps:
 A record that is missing (after step 1), damaged or mixed at any start is a
 failure.
 
-This shows what resets do, not what power cuts do. A reset stops the program
-between two flash operations, but the flash chip stays powered and finishes
-the page it was writing. A real power cut can leave a page half written, and
-this script cannot produce one.
+This shows what resets do, not what power cuts do. A real power cut can
+leave a flash page half written or half erased, and this script cannot
+produce one. What a reset does to the flash depends on the board: on an
+ESP32-P4 board it left the erase of a page unfinished, and a later save was
+refused for that (docs/measurements.md).
 
 Usage:
   reboots.py --port /dev/ttyUSB0                everything

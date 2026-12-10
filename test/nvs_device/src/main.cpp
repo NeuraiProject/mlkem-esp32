@@ -371,6 +371,12 @@ void setup() {
     Serial.println("ERROR start: the identities could not be computed");
   }
   status();
+  /* No command is sent before the first READY, so whatever has arrived by
+   * now is noise: a board with a USB-UART bridge can see a stray byte on
+   * its receive line when it is reset. */
+  while (Serial.available() > 0) {
+    Serial.read();
+  }
   Serial.println("READY");
 }
 
@@ -383,7 +389,8 @@ void loop() {
       continue;
     }
     if (c != '\n') {
-      if (used < sizeof(line) - 1) {
+      /* A command is printable ASCII: anything else is noise on the line. */
+      if (c >= 0x20 && c < 0x7f && used < sizeof(line) - 1) {
         line[used++] = c;
       }
       continue;

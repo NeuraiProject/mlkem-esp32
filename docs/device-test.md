@@ -22,7 +22,9 @@ multiplication takes on its processor.
 
 The examples below are for an ESP32-S3 on `/dev/ttyACM0`. The test projects
 have environments for three chips, named after a development board of each:
-`esp32dev`, `esp32-s3-devkitc-1` and `esp32-c3-devkitm-1`.
+`esp32dev`, `esp32-s3-devkitc-1` and `esp32-c3-devkitm-1`. There is none for
+the ESP32-P4, which the `espressif32` platform does not have: its run was
+built with arduino-cli, as `docs/measurements.md` says under "Reproducing".
 
 ## The serial port of the board
 
@@ -95,7 +97,11 @@ prints what it says and writes it to a file, until a line that matches
    functions measured, `the same number of cycles for every pair of
    operands`. `THE NUMBER OF CYCLES DEPENDS ON THE OPERANDS` is a finding
    that the README has to report: mlkem-native's defence against timing
-   attacks assumes it does not happen.
+   attacks assumes it does not happen. Read the two figures on that line: a
+   run is 1000 calls with the same operands, so a multiplication that takes
+   one cycle more for some operands makes a difference of 1000 or more. A
+   difference of a few cycles, which an ESP32-P4 gave with core 3.3.12, is
+   something else, and is reported as that.
 
    What was measured is only known from the machine code. For the firmware
    that is on the board:
@@ -135,10 +141,17 @@ prints what it says and writes it to a file, until a line that matches
    because one of the two key pairs never showed up after a reset: repeat
    it.
 
-   This shows what resets do, not what power cuts do: during a reset the
-   flash chip stays powered and finishes the page it is writing. Testing
-   power cuts needs hardware that cuts the power of the board, and has not
-   been done.
+   A run can also stop with `a save was refused while alternating`. That is
+   a finding too: read the `nvs` partition before anything else
+   (`esptool --port /dev/ttyACM0 read-flash 0x9000 0x5000 nvs.bin` with the
+   default partition table), and see "Key storage in NVS" in
+   `docs/measurements.md` for the two ways a record has been lost.
+
+   This shows what resets do, not what power cuts do. What a reset does to
+   the flash depends on the board: on the ESP32-P4 board measured it left
+   the erase of a flash page unfinished, as a power cut would. Testing power
+   cuts needs hardware that cuts the power of the board, and has not been
+   done.
 
 5. **This library and mldsa-esp32 in one firmware** (`test/coexist_mldsa`).
 

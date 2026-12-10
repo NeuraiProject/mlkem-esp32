@@ -2,13 +2,14 @@
 
 Changes to the mlkem library for ESP32, newest first.
 
-## Unreleased
+## 0.1.0 - 2026-12-10
 
 First release: ML-KEM (FIPS 203) for ESP32 as an Arduino / PlatformIO
 library, built on mlkem-native v2.1.0.
 
-It has run on an ESP32-S3, with the Arduino cores 2.0.17, 3.3.12 and 4.0.0.
-For the ESP32 and the ESP32-C3 it is compiled, and has not run on a board.
+It has run on an ESP32-S3 and on an ESP32-C3, with the Arduino cores
+2.0.17, 3.3.12 and 4.0.0, and on an ESP32-P4, with the cores 3.3.12 and
+4.0.0. For the ESP32 it is compiled, and has not run on a board.
 
 ### The library
 
@@ -143,15 +144,35 @@ For the ESP32 and the ESP32-C3 it is compiled, and has not run on a board.
 
 ### Tests on a board
 
-- Run on an ESP32-S3 with the cores 2.0.17, 3.3.12 and 4.0.0.
-  `docs/device-test.md` is the procedure and `docs/measurements.md` the
+- Run on an ESP32-S3 and on an ESP32-C3, with the cores 2.0.17, 3.3.12 and
+  4.0.0, and on an ESP32-P4, with the cores 3.3.12 and 4.0.0, built with
+  arduino-cli. `docs/device-test.md` is the procedure and `docs/measurements.md` the
   results: the time, the stack and the heap of each operation; the working
   memory, which is exactly what mlkem-native declares; the known-answer
   test of mlkem-native from the installed ZIP; and the key storage through
-  100 resets in the middle of saves with each core.
-- An operation takes 3 to 11 ms, 6 to 21 KB of heap and 4.6 KB of stack.
+  resets in the middle of saves with each core.
+- No reset left a stored key pair damaged or mixed with another. With the
+  cores 3.3.12 and 4.0.0, 3 of 250 resets on the ESP32-C3 left no key pair
+  at all, neither the previous one nor the new one: the NVS of ESP-IDF v5.5
+  and v6.1 can erase the old value when it starts after a replacement that
+  was cut short. It did not happen with core 2.0.17.
+- On the ESP32-P4, 2 saves in 522 resets were refused and left no key pair
+  either. A reset had stopped the erase of a flash page; NVS took the page
+  for empty when it started again, and data written to it later did not
+  read back right. Whether a reset stops an erase on the other two boards
+  was not checked.
+- An operation takes 3 to 11 ms on the ESP32-S3, 4 to 15 ms on the
+  ESP32-C3 and 2 to 5 ms on the ESP32-P4, 6 to 21 KB of heap and up to
+  4.6 KB of stack.
 - Every multiplication instruction of the library is measured, and each
-  took the same number of cycles for every pair of operands.
+  took the same number of cycles for every pair of operands on the ESP32-S3
+  and on the ESP32-C3, and on the ESP32-P4 with core 4.0.0. On the ESP32-P4
+  with core 3.3.12, runs of 1000 calls differed by 1 to 4 cycles between
+  pairs: less than one cycle of one multiplication would add, and not
+  explained.
+- On the ESP32-P4 the entropy source was off when the program started,
+  although the ESP-IDF documentation for that chip says it is kept on: a
+  program has to call `bootloader_random_enable()` there too.
 - `test/serial_log.py` records what a board prints from its reset until a
   given line.
 
@@ -175,12 +196,19 @@ For the ESP32 and the ESP32-C3 it is compiled, and has not run on a board.
 
 ### Not tested, and limits
 
-- No ESP32 and no ESP32-C3 has run the library. Their time, their stack and
-  how their processors multiply are not known. The builds for the ESP32-C3
-  have division instructions, which divide public values.
+- No ESP32 has run the library. Its time, its stack and how its processor
+  multiplies are not known.
+- The builds for the ESP32-C3 and the ESP32-P4 have division instructions,
+  which divide public values. How long they take was not measured. Nor was
+  the time of the bit-manipulation instructions that core 4.0.0 uses on the
+  ESP32-P4.
+- CI builds nothing for the ESP32-P4.
 - The key storage has been tested against resets, not against power cuts.
-- The measurement of the multiplications is a measurement on one chip with
-  three compilers, not a proof.
+  The library does not work around the two losses of a record described
+  above: a program must not let a stored key pair be the only copy while it
+  is being replaced.
+- The measurement of the multiplications is a measurement on one chip of
+  each kind with two or three compilers, not a proof.
 - The formal proofs of mlkem-native are run on 64-bit systems and do not
   transfer to a 32-bit one such as the ESP32. The code of the port is not
   formally verified.

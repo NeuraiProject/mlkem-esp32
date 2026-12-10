@@ -18,21 +18,23 @@ vendored without modification.
   default, and a random source of yours if you register one; see
   [Random numbers](#random-numbers) for when the hardware one is truly
   random.
-- **Small.** 6 to 21 KB of heap and 4.6 KB of stack for the length of a
-  call, which takes 3 to 11 ms, measured on an ESP32-S3.
+- **Small.** 6 to 21 KB of heap and up to 4.6 KB of stack for the length
+  of a call, which takes 3 to 11 ms on an ESP32-S3, 4 to 15 ms on an
+  ESP32-C3 and 2 to 5 ms on an ESP32-P4.
 - **Key storage in NVS.** A key pair kept in flash across restarts, as one
-  78-byte record. A save that is interrupted leaves the previous key pair
-  or the new one.
+  78-byte record with a checksum: loading gives a whole key pair or an
+  error, never a mix of two.
 - **Tested against the official vectors.** mlkem-native's own tests, every
   NIST ACVP case and every Wycheproof case run on a PC; mlkem-native's
   known-answer test runs on the board, in an example sketch.
 - **Three generations of the Arduino core for the ESP32**: 2.0.17, 3.3 and
   4.0.0.
 
-**What has run on hardware.** An ESP32-S3, with each of those three cores:
-every figure in this document comes from that board. For the ESP32 and the
-ESP32-C3 the library and its examples are compiled, and nothing has run on
-either chip.
+**What has run on hardware.** An ESP32-S3 and an ESP32-C3, with each of
+those three cores, and an ESP32-P4, with the cores 3.3 and 4.0.0, the two
+that support it: every figure in this document comes from those three
+boards. For the ESP32 the library and its examples are compiled, and nothing
+has run on that chip.
 
 ## About ML-KEM
 
@@ -88,7 +90,8 @@ the sizes, the memory and the time change.
 ## Requirements
 
 - A board with an ESP32, an ESP32-S3 or an ESP32-C3, and the Arduino core
-  for the ESP32: 2.0.17, 3.3 or 4.0.0.
+  for the ESP32: 2.0.17, 3.3 or 4.0.0. Or a board with an ESP32-P4, and the
+  core 3.3 or 4.0.0.
 - The Arduino IDE, arduino-cli or PlatformIO.
 - For the length of a call, 6 to 21 KB of free internal heap and 4.6 KB of
   free stack, depending on the operation and the parameter set; see
@@ -348,6 +351,17 @@ Do not call `bootloader_random_enable()` while Wi-Fi, Bluetooth, the ADC or
 starting them. Every example turns the entropy source on in the first
 statement of `setup()`.
 
+The ESP32-P4 has no radio, so there only the entropy source counts; the
+Wi-Fi of a companion chip on the same board does nothing for the generator
+of the ESP32-P4. The
+[documentation for that chip](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/system/random.html)
+says that the entropy source is kept enabled when the program starts. On
+the board measured it was not: with the cores 3.3.12 and 4.0.0, the
+settings that `bootloader_random_enable()` turns on were off at the first
+statement of `setup()`. Call it on the ESP32-P4 as on the other chips;
+[docs/measurements.md](docs/measurements.md#the-entropy-source-of-the-esp32-p4)
+has what was read.
+
 To use another source, such as a DRBG or a secure element, register it. It
 applies to the three parameter sets:
 
@@ -393,8 +407,9 @@ tasks at once.
 
 ## Memory and time
 
-All the figures were measured on an ESP32-S3, and were the same with the
-three cores unless a range is given.
+The figures were measured on an ESP32-S3, on an ESP32-C3 and on an
+ESP32-P4, and were the same on the three chips and with every core unless a
+range or a chip is given.
 [docs/measurements.md](docs/measurements.md) has every figure and how it
 was measured.
 
@@ -413,11 +428,13 @@ If the heap does not have it, the call returns `MLK_ERR_OUT_OF_MEMORY` (-2)
 and leaves nothing allocated. The heap must have the largest block in one
 piece.
 
-**Stack.** An operation used up to 4,556 bytes of the stack of its task. A
-stack of 8,192 bytes, which is what the task of `setup()` and `loop()` has,
-is enough: tasks of that size ran every operation, one alone and two at
-once, and were left with at least 3,500 bytes they never used. A task with
-too little stack crashes; it does not get an error.
+**Stack.** An operation used up to 4,556 bytes of the stack of its task on
+the ESP32-S3, up to 4,064 on the ESP32-C3 and up to 4,084 on the ESP32-P4.
+A stack of 8,192 bytes, which
+is what the task of `setup()` and `loop()` has, is enough: tasks of that
+size ran every operation, one alone and two at once, and were left with at
+least 3,500 bytes they never used. A task with too little stack crashes; it
+does not get an error.
 
 **Your buffers.** They are yours to place:
 
@@ -433,14 +450,30 @@ bytes above, and with ML-KEM-768 and ML-KEM-1024 that is more than a stack
 of 8,192 bytes holds. Make them `static` or global, or run in a task whose
 stack has room for both.
 
-**Time.** One operation, with the radio off; the range is over the three
-cores:
+**Time.** One operation, with the radio off; the range is over the cores
+that ran on the chip. On the ESP32-S3, at 240 MHz:
 
 | | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
 | --- | --- | --- | --- |
 | Key generation | 3.2 to 3.5 ms | 5.1 to 5.6 ms | 7.5 to 8.2 ms |
 | Encapsulation | 3.8 to 4.2 ms | 5.8 to 6.3 ms | 8.4 to 9.1 ms |
 | Decapsulation | 4.5 to 4.9 ms | 6.8 to 7.5 ms | 9.9 to 10.6 ms |
+
+On the ESP32-C3, at 160 MHz:
+
+| | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
+| --- | --- | --- | --- |
+| Key generation | 4.1 to 4.5 ms | 6.8 to 7.4 ms | 10.1 to 11.0 ms |
+| Encapsulation | 5.0 to 5.5 ms | 7.7 to 8.4 ms | 11.5 to 12.3 ms |
+| Decapsulation | 6.2 to 6.8 ms | 9.4 to 10.1 ms | 13.8 to 14.6 ms |
+
+On the ESP32-P4, at 400 MHz:
+
+| | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
+| --- | --- | --- | --- |
+| Key generation | 2.4 to 2.6 ms | 3.3 to 3.6 ms | 4.5 to 4.9 ms |
+| Encapsulation | 2.2 to 2.4 ms | 3.2 to 3.5 ms | 4.4 to 4.8 ms |
+| Decapsulation | 2.2 to 2.4 ms | 3.3 to 3.6 ms | 4.7 to 5.2 ms |
 
 A call returns when the operation is done; it computes all that time.
 
@@ -452,7 +485,7 @@ sketch. With PlatformIO, set them with `build_flags`; with arduino-cli, with
 | Option | Effect |
 | --- | --- |
 | `-DMLKEM_ESP32_USE_STACK` | The working memory comes from the stack of the calling task and nothing from the heap, which is how mlkem-native works by default. An operation then needs up to 13,724 bytes of stack for ML-KEM-512, 18,908 for ML-KEM-768 and 25,276 for ML-KEM-1024. Tasks with 17,344, 22,528 and 28,896 bytes, which is 8,192 plus the working memory of the parameter set, were left with at least 3,468 bytes never used. |
-| `-DMLK_CONFIG_SERIAL_FIPS202_ONLY` | An option of mlkem-native: it computes Keccak one state at a time instead of four. On the ESP32-S3 an operation took about 2,000 bytes less stack and no more time. It is off because mlkem-native says to enable it only when it is needed. |
+| `-DMLK_CONFIG_SERIAL_FIPS202_ONLY` | An option of mlkem-native: it computes Keccak one state at a time instead of four. On the three chips measured an operation took about 2,000 bytes less stack. It took no more time on the ESP32-S3 and on the ESP32-C3; on the ESP32-P4, up to 2% more with ML-KEM-1024. It is off because mlkem-native says to enable it only when it is needed. |
 | `-DMLKEM_ESP32_ALLOC_STATS` | Adds counters of the working memory, for measurements; `mlkem_esp32.h` describes them. Not with `MLKEM_ESP32_USE_STACK`. |
 
 ## Key storage in NVS
@@ -510,12 +543,46 @@ is not stored; loading gives it back, so the two always belong together.
 the one the secret key carries and that the two work together. The format
 is in [docs/nvs-format.md](docs/nvs-format.md).
 
-**Replacing a key pair is all or nothing.** After a save that fails or is
-interrupted, loading gives the previous key pair or the new one, never a
-mix. On an ESP32-S3 the board was reset 100 times at random moments while it
-replaced key pairs, with each of the three cores, and no record was found
-missing, damaged or mixed. That shows what resets do. Power cuts, which can
-leave a flash page half written, have not been tested.
+**Replacing a key pair never gives a mix.** A key pair is one record, so
+loading gives one whole key pair or an error. An ESP32-S3, an ESP32-C3 and
+an ESP32-P4 were reset at random moments while they replaced key pairs,
+more than 2,800 times in all, and no record was ever found damaged or
+mixed.
+
+**But a reset in the middle of a replacement can leave no key pair at
+all**, with the cores 3.3.12 and 4.0.0. The design expects the previous key
+pair or the new one to be there, and with core 2.0.17 one of them always
+was, in 500 resets on the ESP32-C3. With the cores 3.3.12 and 4.0.0 the
+record was gone after 3 of 250 resets; with core 4.0.0 and the `nvs`
+partition erased before the test, after none of 980: it depends on what
+else NVS holds. The
+cause is in the NVS of ESP-IDF v5.5 and v6.1, not in the chip or in the
+record: when it starts after a replacement that was cut short, it can erase
+the old value, which was whole. Espressif has a report of it,
+[issue 19212 of ESP-IDF](https://github.com/espressif/esp-idf/issues/19212),
+and on 10 December 2026 no version had the fix.
+[docs/measurements.md](docs/measurements.md#key-storage-in-nvs) has the
+runs and the cause.
+
+**And on the ESP32-P4 a reset left a save refused and no key pair**, twice
+in 522 resets, with the cores 3.3.12 and 4.0.0. There the reset stopped the
+erase of a flash page that NVS was reclaiming. When NVS started again it
+found the page blank and used it without erasing it. What a later save
+wrote there did not read back right, so the save answered
+`NvsError::WRITE_FAILED`, and by then NVS had erased the previous key pair.
+Such a page stays unreliable until NVS erases it again: the save that fails
+is not the one that was cut, and it can come after a restart. Whether a
+reset stops an erase on other boards was not checked. A power cut stops one
+on any board.
+
+So do not let a stored key pair be the only copy while it is being
+replaced. Keep the new one, or what makes it again, until `saveKeypair()`,
+`saveSeed()` or `generateAndSave()` has returned true. If one of them
+returns false with `NvsError::WRITE_FAILED`, the previous key pair may be
+gone as well: load to see what is stored, and save again. And be ready for
+`NvsError::NOT_FOUND` on the start after a save that was cut short. The
+first save into an empty namespace has no previous key pair to lose. All of
+this is about resets; power cuts have not been tested.
 
 **Space.** NVS writes the new value before it erases the old one, so
 replacing a record needs room for both. A save first compares the free NVS
@@ -536,7 +603,8 @@ record is 21 to 41 times smaller.
 
 **Time and memory.** Loading a key pair stored as its seed generates it
 again: the `mlkem_nvs_storage` example generated and stored an ML-KEM-768
-key pair in 8 ms and loaded it in 6 to 7 ms. On top of the working memory
+key pair in 6 to 10 ms and loaded it in 3 to 8 ms, depending on the chip. On
+top of the working memory
 of the operations they run, the classes take up to 6.4 KB of internal heap
 for their own buffers, which they wipe before releasing.
 
@@ -571,14 +639,29 @@ was found:
   size as PlatformIO and arduino-cli do: every multiplication instruction in
   the compiled library took the same number of cycles for the 18 pairs of
   operands tried, and the compiled library has no division instruction and
-  calls no arithmetic routine of the compiler's runtime. This is a
-  measurement, not a proof, and it says nothing about another chip, another
-  compiler or other options.
-- **ESP32**: not measured. Its builds have the same instructions.
-- **ESP32-C3**: not measured. It is a different processor, and its builds
+  calls no arithmetic routine of the compiler's runtime.
+- **ESP32-C3**, chip revision v0.4, with the same compilers and options: the
+  same result for its multiplication instructions, `mul` and `mulhu`, and
+  no call to an arithmetic routine of the compiler's runtime. Its builds
   also have division instructions, which on many processors take a time
-  that depends on the operands; they divide values that are public. That
-  comes from reading the machine code, not from a board.
+  that depends on the operands, and whose time was not measured; they
+  divide values that are public.
+- **ESP32-P4**, chip revision v3.2, with GCC 14.2.0 and 15.2.0 (the cores
+  3.3.12 and 4.0.0): the same multiplication and division instructions as
+  the ESP32-C3, and no call to an arithmetic routine of the compiler's
+  runtime. With core 4.0.0 every multiplication instruction took the same
+  number of cycles for the 18 pairs. With core 3.3.12, runs of 1000 calls
+  differed by 1 to 4 cycles between pairs of operands, and not always for
+  the same pairs. That is less than the 1000 cycles that one multiplication
+  taking a cycle more would add, so it is not the time of a multiplication,
+  but what it is was not found. With core 4.0.0 the library is also built
+  with bit-manipulation instructions of this chip, such as `andn` and
+  `sh1add`, whose time was not measured.
+- **ESP32**: not measured. Its builds have the same instructions as those
+  of the ESP32-S3.
+
+This is a measurement, not a proof, and it says nothing about another chip,
+another compiler or other options.
 
 **Secrets in memory.** mlkem-native wipes its intermediate buffers before
 it returns, and this library wipes the working memory it takes from the
@@ -759,9 +842,10 @@ last run found: the time, the stack and the heap of each operation, how long
 the multiplications of the processor take, and what the key storage does
 when the board is reset in the middle of a save.
 
-That run was on an ESP32-S3, with each of the three cores. The ESP32 and the
-ESP32-C3 have not run it, and the key storage was tested against resets, not
-against power cuts.
+That run was on an ESP32-S3 and on an ESP32-C3, with each of the three
+cores, and on an ESP32-P4, with the cores 3.3.12 and 4.0.0 and built with
+arduino-cli. The ESP32 has not run it, and the key storage was tested
+against resets, not against power cuts.
 
 ## Continuous integration and releases
 
