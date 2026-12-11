@@ -46,7 +46,12 @@ problem() {
   problems=$((problems + 1))
 }
 
-for file in library.properties library.json CHANGELOG.md UPSTREAM.sha256 README.md UPSTREAM.md; do
+# release.sh also checks tagged trees from before the directory move.
+metadata=upstream/
+if [ ! -d "$root/upstream" ] && [ -f "$root/UPSTREAM.sha256" ]; then
+  metadata=""
+fi
+for file in library.properties library.json CHANGELOG.md "${metadata}UPSTREAM.sha256" README.md "${metadata}UPSTREAM.md"; do
   [ -f "$root/$file" ] || {
     echo "check_version: $root has no $file" >&2
     exit 1
@@ -127,7 +132,7 @@ done < "$sections"
 
 # --- The release of mlkem-native ---
 
-upstream=$(sed -n 's/^# ref: //p' "$root/UPSTREAM.sha256")
+upstream=$(sed -n 's/^# ref: //p' "$root/${metadata}UPSTREAM.sha256")
 [ -n "$upstream" ] || problem "UPSTREAM.sha256 does not record the release of mlkem-native"
 # Where the documents name it: "mlkem-native v2.1.0", with or without the end
 # of a link in between, and the table of UPSTREAM.md.
@@ -139,7 +144,7 @@ named() {                 # <file>
   } | sort -u
 }
 if printf '%s\n' "$upstream" | grep -q -E -x "v$number\\.$number\\.$number"; then
-  for file in library.properties library.json README.md UPSTREAM.md; do
+  for file in library.properties library.json README.md "${metadata}UPSTREAM.md"; do
     names=$(named "$file")
     [ -n "$names" ] || problem "$file does not name the release of mlkem-native"
     for name in $names; do

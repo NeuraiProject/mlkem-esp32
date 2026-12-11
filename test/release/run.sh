@@ -157,8 +157,8 @@ fail() {
 }
 
 url=$(sed -n 's/^url=//p' "$root/library.properties")
-upstream_ref=$(sed -n 's/^# ref: //p' "$root/UPSTREAM.sha256")
-upstream_commit=$(sed -n 's/^# commit: //p' "$root/UPSTREAM.sha256")
+upstream_ref=$(sed -n 's/^# ref: //p' "$root/upstream/UPSTREAM.sha256")
+upstream_commit=$(sed -n 's/^# commit: //p' "$root/upstream/UPSTREAM.sha256")
 [ -n "$url" ] && [ -n "$upstream_ref" ] && [ -n "$upstream_commit" ] || {
   echo "FAILED: release test: library.properties has no url, or UPSTREAM.sha256 no ref and commit" >&2
   exit 1
@@ -232,7 +232,7 @@ git init -q -b main "$dev"
 git -C "$dev" remote add origin "$template/origin.git"
 copy_project "$dev" scripts/check_version.sh scripts/package.sh scripts/release.sh \
   scripts/release_notes.sh library.properties library.json keywords.txt \
-  README.md LICENSE UPSTREAM.md UPSTREAM.sha256
+  README.md LICENSE upstream/UPSTREAM.md upstream/UPSTREAM.sha256
 mkdir -p "$dev/src" "$dev/examples/hello"
 echo "/* The library. */" > "$dev/src/mlkem.h"
 echo "void setup() {} void loop() {}" > "$dev/examples/hello/hello.ino"
@@ -918,11 +918,11 @@ echo "# Changelog" > "$dev/CHANGELOG.md"
 refuses "the changelog has no sections"
 rm "$dev/CHANGELOG.md"
 refuses "$dev has no CHANGELOG.md"
-sed -i 's/^# ref: .*/# ref: v9.9.9/' "$dev/UPSTREAM.sha256"
+sed -i 's/^# ref: .*/# ref: v9.9.9/' "$dev/upstream/UPSTREAM.sha256"
 refuses "README.md names mlkem-native $upstream, and UPSTREAM.sha256 records v9.9.9"
-sed -i '/^# ref: /d' "$dev/UPSTREAM.sha256"
+sed -i '/^# ref: /d' "$dev/upstream/UPSTREAM.sha256"
 refuses "UPSTREAM.sha256 does not record the release of mlkem-native"
-for file in library.properties library.json README.md UPSTREAM.md; do
+for file in library.properties library.json README.md upstream/UPSTREAM.md; do
   grep -q -F -e "$upstream" "$dev/$file" || fail "$file does not name $upstream: the test cannot change it"
   sed -i "s/$upstream/v0.0.1/g" "$dev/$file"
   refuses "$file names mlkem-native v0.0.1, and UPSTREAM.sha256 records $upstream"
@@ -1207,7 +1207,7 @@ git init -q --bare -b main "$origin"
 git init -q -b main "$dev"
 git -C "$dev" remote add origin "$origin"
 copy_project "$dev" scripts src examples library.properties library.json keywords.txt \
-  README.md CHANGELOG.md LICENSE UPSTREAM.md UPSTREAM.sha256
+  README.md CHANGELOG.md LICENSE upstream/UPSTREAM.md upstream/UPSTREAM.sha256
 version=$(sed -n 's/^version=//p' "$dev/library.properties")
 # Its first section, with a date if it has none yet.
 sed -i "0,/^## Unreleased\$/s//## $version - 2026-01-15/" "$dev/CHANGELOG.md"

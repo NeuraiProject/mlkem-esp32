@@ -60,10 +60,9 @@
  *
  * Interrupted and failed saves
  * ----------------------------
- * A save is a single write of a single NVS entry, and NVS writes the new
- * value before it erases the old one. So after a save that was interrupted,
- * or that failed, loading gives the previous key pair or the new one, never
- * a mix of both. A save that returns true has been read back from NVS.
+ * A save writes one blob and verifies it by reading it back. A failed
+ * or interrupted replacement can leave the old key, the new key or no
+ * usable key. See docs/nvs-format.md for observed failures on real flash.
  *
  * Before writing, the free NVS entries are compared with what the record
  * needs next to the one it replaces. If there are not enough, nothing is
@@ -86,13 +85,13 @@
  *   receives the reason. The compiler warns when a result is ignored.
  * - When a function fails, all its output buffers are zero.
  * - Not synchronized: do not use the same namespace from two tasks at once.
- * - The buffers these functions need (up to 6.4 KB, for a secret key of
- *   ML-KEM-1024) come from the internal heap in every build of the library,
- *   MLKEM_ESP32_USE_STACK included, and are wiped before they are released.
+ * - These functions use up to 3,246 bytes for their own buffers when loading
+ *   a public key from an ML-KEM-1024 seed. They use internal heap in every build,
+ *   including MLKEM_ESP32_USE_STACK, and wipe buffers before release.
  *   The key generation, encapsulation and decapsulation they run take the
  *   working memory those operations always take.
  *
- * Requires: ESP32 Arduino core with the Preferences library.
+ * Requires the ESP-IDF NVS API included in the ESP32 Arduino core.
  *
  * Copyright (c) Asimov / NeuraiProject
  * SPDX-License-Identifier: Apache-2.0
@@ -101,8 +100,12 @@
 #ifndef MLKEM_NVS_H
 #define MLKEM_NVS_H
 
-#include <Preferences.h>
 #include <esp_heap_caps.h>
+#include <esp_idf_version.h>
+#include <nvs.h>
+#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 3, 0)
+#include <Preferences.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -115,7 +118,7 @@ namespace mlkem {
 enum class NvsError : uint8_t {
   OK = 0,
   INVALID_LENGTH,      /* a key or seed given has the wrong length */
-  CANNOT_OPEN,         /* the namespace could not be opened for writing */
+  CANNOT_OPEN,         /* the namespace could not be opened */
   NOT_FOUND,           /* no key is stored in the namespace */
   INVALID_RECORD,      /* the stored data is damaged or of an unknown format */
   WRONG_PARAMETER_SET, /* the stored key belongs to another parameter set */
@@ -124,7 +127,8 @@ enum class NvsError : uint8_t {
   WRITE_FAILED,        /* NVS refused the write, or read back something else */
   ERASE_FAILED,        /* the entry could not be removed */
   OUT_OF_MEMORY,       /* not enough heap for the operation */
-  RANDOM_FAILED        /* the random source failed */
+  RANDOM_FAILED,       /* the random source failed */
+  READ_FAILED          /* NVS could not read the entry */
 };
 
 inline const char *nvsErrorText(NvsError error) {
@@ -141,6 +145,7 @@ inline const char *nvsErrorText(NvsError error) {
     case NvsError::ERASE_FAILED: return "NVS erase failed";
     case NvsError::OUT_OF_MEMORY: return "out of memory";
     case NvsError::RANDOM_FAILED: return "random source failed";
+    case NvsError::READ_FAILED: return "NVS read failed";
   }
   return "unknown";
 }
@@ -198,6 +203,62 @@ inline size_t secretKeyBytes(size_t parameterSet) {
   return 0;
 }
 
+/* Keep the NVS error codes so a failed read cannot look like first boot. */
+class Namespace {
+ public:
+  Namespace(const char *ns, nvs_open_mode_t mode) : name_(ns) {
+    if (ns == nullptr || *ns == '\0' || strlen(ns) > 15) {
+      status = NvsError::CANNOT_OPEN;
+      return;
+    }
+    esp_err_t err = nvs_open(name_, mode, &handle);
+    if (err == ESP_OK) {
+      status = NvsError::OK;
+    } else if (mode == NVS_READONLY && err == ESP_ERR_NVS_NOT_FOUND) {
+      status = NvsError::NOT_FOUND;
+    } else {
+      status = NvsError::CANNOT_OPEN;
+    }
+  }
+
+  ~Namespace() {
+    if (status == NvsError::OK) {
+      nvs_close(handle);
+    }
+  }
+  Namespace(const Namespace &) = delete;
+  Namespace &operator=(const Namespace &) = delete;
+
+  NvsError recordLength(size_t &len) const {
+    esp_err_t err = nvs_get_blob(handle, RECORD_KEY, nullptr, &len);
+    if (err == ESP_OK) return NvsError::OK;
+    if (err == ESP_ERR_NVS_TYPE_MISMATCH) return NvsError::INVALID_RECORD;
+    if (err != ESP_ERR_NVS_NOT_FOUND) return NvsError::READ_FAILED;
+
+    /* Some cores report NOT_FOUND for a key of another type. Confirm
+     * absence independently before the caller can treat this as first boot. */
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
+    nvs_type_t type;
+    err = nvs_find_key(handle, RECORD_KEY, &type);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return NvsError::NOT_FOUND;
+    if (err != ESP_OK || type == NVS_TYPE_BLOB) return NvsError::READ_FAILED;
+    return NvsError::INVALID_RECORD;
+#else
+    /* Older cores have no nvs_find_key(). Preferences probes each type. */
+    Preferences prefs;
+    if (!prefs.begin(name_, true)) return NvsError::CANNOT_OPEN;
+    return prefs.isKey(RECORD_KEY) ? NvsError::INVALID_RECORD
+                                   : NvsError::NOT_FOUND;
+#endif
+  }
+
+  nvs_handle_t handle;
+  NvsError status;
+
+ private:
+  const char *name_;
+};
+
 /* A block of internal RAM, where secrets belong rather than in external
  * PSRAM, that is wiped before it is released. */
 class SecretBuffer {
@@ -241,7 +302,7 @@ class Nvs {
    * Asks the random source for 64 bytes, once, as generateKeypair() does.
    *
    * Returns true if the key pair was generated and stored. Otherwise both
-   * buffers are zero, and the namespace holds what it held: see
+   * buffers are zero. For the possible states of the record see
    * "Interrupted and failed saves" at the top of this file.
    */
   MLKEM_ESP32_MUST_CHECK
@@ -307,8 +368,9 @@ class Nvs {
    * sk: output buffer of SECRET_KEY_SIZE bytes
    *
    * Returns true if a valid key pair was loaded. Otherwise both buffers are
-   * zero. A namespace that does not exist yet, or that cannot be opened, is
-   * reported as NOT_FOUND: Preferences does not tell the two apart.
+   * zero. NOT_FOUND means NVS reported a missing namespace or key.
+   * Opening or reading the namespace can also fail with CANNOT_OPEN or
+   * READ_FAILED. Do not generate a replacement on those errors.
    */
   MLKEM_ESP32_MUST_CHECK
   static bool loadKeypair(const char *ns, uint8_t *pk, uint8_t *sk,
@@ -331,11 +393,7 @@ class Nvs {
   MLKEM_ESP32_MUST_CHECK
   static bool loadPublicKey(const char *ns, uint8_t *pk,
                             NvsError *error = nullptr) {
-    NvsError result = NvsError::OUT_OF_MEMORY;
-    nvs_detail::SecretBuffer sk(Key::SECRET_KEY_SIZE);
-    if (sk.ok()) {
-      result = load(ns, pk, sk.data());
-    }
+    NvsError result = load(ns, pk, nullptr);
     if (result != NvsError::OK) {
       secureZero(pk, Key::PUBLIC_KEY_SIZE);
     }
@@ -343,17 +401,17 @@ class Nvs {
   }
 
   /*
-   * Check if a namespace holds a key. It does not validate it; loadKeypair()
-   * does.
+   * Check for an entry without validating it. Also returns false on I/O
+   * errors. Use loadKeypair() to decide whether to create a key.
    */
   static bool hasKeypair(const char *ns) {
-    Preferences prefs;
-    if (!prefs.begin(ns, true)) {
+    nvs_detail::Namespace storage(ns, NVS_READONLY);
+    if (storage.status != NvsError::OK) {
       return false;
     }
-    bool has = prefs.isKey(nvs_detail::RECORD_KEY);
-    prefs.end();
-    return has;
+    size_t len = 0;
+    NvsError result = storage.recordLength(len);
+    return result == NvsError::OK || result == NvsError::INVALID_RECORD;
   }
 
   /*
@@ -367,16 +425,29 @@ class Nvs {
    */
   MLKEM_ESP32_MUST_CHECK
   static bool eraseKeypair(const char *ns, NvsError *error = nullptr) {
-    Preferences prefs;
-    if (!prefs.begin(ns, false)) {
-      return report(NvsError::CANNOT_OPEN, error);
+    /* Opening for writing would create a permanent namespace just to
+     * erase a key that never existed. */
+    {
+      nvs_detail::Namespace existing(ns, NVS_READONLY);
+      if (existing.status == NvsError::NOT_FOUND) {
+        return report(NvsError::OK, error);
+      }
+      if (existing.status != NvsError::OK) {
+        return report(existing.status, error);
+      }
     }
-    bool removed = !prefs.isKey(nvs_detail::RECORD_KEY) ||
-                   prefs.remove(nvs_detail::RECORD_KEY);
-    bool left = prefs.isKey(nvs_detail::RECORD_KEY);
-    prefs.end();
-    return report(removed && !left ? NvsError::OK : NvsError::ERASE_FAILED,
-                  error);
+    nvs_detail::Namespace storage(ns, NVS_READWRITE);
+    if (storage.status != NvsError::OK) {
+      return report(storage.status, error);
+    }
+    esp_err_t err = nvs_erase_key(storage.handle, nvs_detail::RECORD_KEY);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+      return report(NvsError::OK, error);
+    }
+    size_t len = 0;
+    bool erased = err == ESP_OK && nvs_commit(storage.handle) == ESP_OK &&
+                  storage.recordLength(len) == NvsError::NOT_FOUND;
+    return report(erased ? NvsError::OK : NvsError::ERASE_FAILED, error);
   }
 
  private:
@@ -437,14 +508,16 @@ class Nvs {
     if (pklen != Key::PUBLIC_KEY_SIZE || sklen != Key::SECRET_KEY_SIZE) {
       return NvsError::INVALID_LENGTH;
     }
-    nvs_detail::SecretBuffer work(Key::PUBLIC_KEY_SIZE + Key::CIPHERTEXT_SIZE +
+    /* The carried key is no longer needed when encapsulation starts. */
+    static_assert(Key::PUBLIC_KEY_SIZE >= Key::CIPHERTEXT_SIZE,
+                  "ciphertext must fit in the public key buffer");
+    nvs_detail::SecretBuffer work(Key::PUBLIC_KEY_SIZE +
                                   2 * Key::SHARED_SECRET_SIZE);
     if (!work.ok()) {
       return NvsError::OUT_OF_MEMORY;
     }
     uint8_t *carried = work.data();
-    uint8_t *ct = carried + Key::PUBLIC_KEY_SIZE;
-    uint8_t *sent = ct + Key::CIPHERTEXT_SIZE;
+    uint8_t *sent = carried + Key::PUBLIC_KEY_SIZE;
     uint8_t *received = sent + Key::SHARED_SECRET_SIZE;
 
     /* The secret key is well formed, and the public key it carries is the
@@ -458,6 +531,7 @@ class Nvs {
     }
     /* The two work together. encapsulate() also makes the modulus check of
      * the public key. */
+    uint8_t *ct = carried;
     ret = Key::encapsulate(ct, sent, pk, pklen);
     if (ret == 0) {
       ret = Key::decapsulate(received, ct, Key::CIPHERTEXT_SIZE, sk, sklen);
@@ -496,64 +570,61 @@ class Nvs {
     memcpy(r + sizeof(header), payload, payloadLen);
     memcpy(r + sizeof(header) + payloadLen, trailer, sizeof(trailer));
 
-    Preferences prefs;
-    if (!prefs.begin(ns, false)) {
-      return NvsError::CANNOT_OPEN;
+    nvs_detail::Namespace storage(ns, NVS_READWRITE);
+    if (storage.status != NvsError::OK) {
+      return storage.status;
     }
-    NvsError result = NvsError::OK;
-    if (prefs.freeEntries() <
+    nvs_stats_t stats;
+    if (nvs_get_stats(nullptr, &stats) != ESP_OK) {
+      return NvsError::READ_FAILED;
+    }
+    if (stats.free_entries <
         nvs_detail::entriesFor(len) + nvs_detail::NVS_RESERVED_ENTRIES) {
-      /* NVS writes the new value before it erases the old one. A write that
-       * does not fit fails half way and leaves the partition full until NVS
-       * is initialized again, so it is not tried. */
-      result = NvsError::NO_SPACE;
-    } else if (prefs.putBytes(nvs_detail::RECORD_KEY, r, len) != len) {
-      result = NvsError::WRITE_FAILED;
-    } else {
-      /* Read back into the same block and compare with the parts. */
-      secureZero(r, len);
-      if (prefs.getBytes(nvs_detail::RECORD_KEY, r, len) != len ||
-          memcmp(r, header, sizeof(header)) != 0 ||
-          memcmp(r + sizeof(header), payload, payloadLen) != 0 ||
-          memcmp(r + sizeof(header) + payloadLen, trailer, sizeof(trailer)) !=
-              0) {
-        result = NvsError::WRITE_FAILED;
-      }
+      return NvsError::NO_SPACE;
     }
-    prefs.end();
-    return result;
+    if (nvs_set_blob(storage.handle, nvs_detail::RECORD_KEY, r, len) != ESP_OK ||
+        nvs_commit(storage.handle) != ESP_OK) {
+      return NvsError::WRITE_FAILED;
+    }
+
+    /* Read back into the same block and compare with the parts. */
+    secureZero(r, len);
+    size_t got = len;
+    if (nvs_get_blob(storage.handle, nvs_detail::RECORD_KEY, r, &got) != ESP_OK ||
+        got != len || memcmp(r, header, sizeof(header)) != 0 ||
+        memcmp(r + sizeof(header), payload, payloadLen) != 0 ||
+        memcmp(r + sizeof(header) + payloadLen, trailer, sizeof(trailer)) != 0) {
+      return NvsError::WRITE_FAILED;
+    }
+    return NvsError::OK;
   }
 
-  /* loadKeypair() without the wiping. */
+  /* sk is null when only the public key was requested. */
   static NvsError load(const char *ns, uint8_t *pk, uint8_t *sk) {
-    /* The smallest and the largest record any parameter set can have, to
-     * tell "damaged" from "written for another parameter set". */
-    const size_t smallest = recordSize(MLKEM_ESP32_SEEDBYTES);
-    const size_t largest = recordSize(MLKEM1024_SECRETKEYBYTES);
-
-    Preferences prefs;
-    /* A namespace that was never written cannot be opened read-only. */
-    if (!prefs.begin(ns, true)) {
-      return NvsError::NOT_FOUND;
+    nvs_detail::Namespace storage(ns, NVS_READONLY);
+    if (storage.status != NvsError::OK) {
+      return storage.status;
     }
-    if (!prefs.isKey(nvs_detail::RECORD_KEY)) {
-      prefs.end();
-      return NvsError::NOT_FOUND;
+    size_t len = 0;
+    NvsError result = storage.recordLength(len);
+    if (result != NvsError::OK) {
+      return result;
     }
-    size_t len = prefs.getBytesLength(nvs_detail::RECORD_KEY);
-    if (len < smallest || len > largest) {
-      prefs.end();
+    /* Reject impossible sizes before allocating, including truncated keys. */
+    if (len != recordSize(MLKEM_ESP32_SEEDBYTES) &&
+        len != recordSize(MLKEM512_SECRETKEYBYTES) &&
+        len != recordSize(MLKEM768_SECRETKEYBYTES) &&
+        len != recordSize(MLKEM1024_SECRETKEYBYTES)) {
       return NvsError::INVALID_RECORD;
     }
     nvs_detail::SecretBuffer record(len);
     if (!record.ok()) {
-      prefs.end();
       return NvsError::OUT_OF_MEMORY;
     }
-    size_t got = prefs.getBytes(nvs_detail::RECORD_KEY, record.data(), len);
-    prefs.end();
-    if (got != len) {
-      return NvsError::INVALID_RECORD;
+    size_t got = len;
+    if (nvs_get_blob(storage.handle, nvs_detail::RECORD_KEY, record.data(),
+                     &got) != ESP_OK || got != len) {
+      return NvsError::READ_FAILED;
     }
 
     const uint8_t *r = record.data();
@@ -570,29 +641,37 @@ class Nvs {
     }
     /* A seed has the same size for every parameter set; a secret key has
      * the size of its own. */
+    const size_t keyBytes = nvs_detail::secretKeyBytes(parameterSet);
     size_t expected = type == nvs_detail::TYPE_SEED
                           ? static_cast<size_t>(MLKEM_ESP32_SEEDBYTES)
-                          : nvs_detail::secretKeyBytes(parameterSet);
+                          : keyBytes;
     if ((type != nvs_detail::TYPE_SEED &&
          type != nvs_detail::TYPE_SECRET_KEY) ||
-        nvs_detail::secretKeyBytes(parameterSet) == 0 ||
-        payloadLen != expected) {
+        keyBytes == 0 || payloadLen != expected) {
       return NvsError::INVALID_RECORD;
     }
     if (parameterSet != L) {
       return NvsError::WRONG_PARAMETER_SET;
     }
 
-    int ret;
-    if (type == nvs_detail::TYPE_SEED) {
-      ret = Key::generateKeypairFromSeed(pk, sk, payload, payloadLen);
-    } else {
-      /* The hash check of FIPS 203, section 7.3, and the public key the
-       * secret key carries. */
-      memcpy(sk, payload, payloadLen);
-      ret = Key::publicKeyFromSecretKey(pk, sk, payloadLen);
+    if (type == nvs_detail::TYPE_SECRET_KEY) {
+      int ret = Key::publicKeyFromSecretKey(pk, payload, payloadLen);
+      if (ret == 0 && sk != nullptr) {
+        memcpy(sk, payload, payloadLen);
+      }
+      return fromLibrary(ret);
     }
-    return fromLibrary(ret);
+    if (sk != nullptr) {
+      return fromLibrary(
+          Key::generateKeypairFromSeed(pk, sk, payload, payloadLen));
+    }
+    /* Regenerating from a seed always produces both keys. */
+    nvs_detail::SecretBuffer temporary(Key::SECRET_KEY_SIZE);
+    if (!temporary.ok()) {
+      return NvsError::OUT_OF_MEMORY;
+    }
+    return fromLibrary(Key::generateKeypairFromSeed(pk, temporary.data(),
+                                                     payload, payloadLen));
   }
 };
 

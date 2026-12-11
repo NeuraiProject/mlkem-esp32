@@ -2,8 +2,7 @@
 
 `MLKEM512_NVS`, `MLKEM768_NVS` and `MLKEM1024_NVS` store one ML-KEM key pair
 per NVS namespace, as a single blob under the key `mlkem_key`. They write
-and read it through the `Preferences` library of the Arduino core. The code
-is `src/MLKEM_NVS.h`.
+and read it through the ESP-IDF NVS API in `src/MLKEM_NVS.h`.
 
 ## Record
 
@@ -73,7 +72,8 @@ none, in two ways: see "What NVS does not give you".
    the save fails with `NO_SPACE` and the previous key pair stays in place.
    Replacing a record needs this room as well, because the old record is
    erased only after the new one is written. The count is an estimate that
-   keeps away from writes that cannot fit; NVS has the last word.
+   keeps away from writes that cannot fit. A failed free-space query returns
+   `READ_FAILED` before writing the record.
 4. The record is written with one call, and read back and compared. A
    difference, or a refusal of NVS, is `WRITE_FAILED`. By then NVS has
    erased the previous record, so after `WRITE_FAILED` the namespace may
@@ -85,10 +85,14 @@ stores the seed. If the save fails, the key pair is not handed out either.
 
 ## Loading
 
-1. No namespace, or no `mlkem_key` in it: `NOT_FOUND`. `Preferences` does
-   not tell a namespace that was never written from one that cannot be
-   opened.
-2. The blob must be between 78 and 3,182 bytes long, and have the magic,
+1. A missing namespace or key gives `NOT_FOUND`. Other failures to open
+   the namespace give `CANNOT_OPEN`. A failed read gives `READ_FAILED`.
+   A blob lookup can report a missing key when an entry of another type
+   exists. The library double-checks this with `nvs_find_key()` on ESP-IDF
+   5.3 and later. Older versions use `Preferences::isKey()` for this check,
+   which cannot distinguish all access failures from a missing entry.
+2. The blob must have one of the four sizes in the table above. This is
+   checked before allocating the record. It must also have the magic,
    the format version, a CRC that matches, a payload length that agrees
    with its own length, a known content and parameter set, and the payload
    size of that content and parameter set. Otherwise: `INVALID_RECORD`.

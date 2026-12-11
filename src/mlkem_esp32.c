@@ -14,8 +14,8 @@
 
 #include <string.h>
 
-#include "common.h" /* the core's configuration, needed by verify.h */
-#include "verify.h" /* mlk_zeroize() */
+#include "mlkem-native/common.h" /* the core's configuration, needed by verify.h */
+#include "mlkem-native/verify.h" /* mlk_zeroize() */
 
 #include "mlkem_esp32.h"
 

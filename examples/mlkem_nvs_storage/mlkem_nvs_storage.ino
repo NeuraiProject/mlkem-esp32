@@ -12,8 +12,9 @@
  * printed is the same.
  *
  * What is stored is the 64-byte seed of the key pair, in one NVS record
- * with a checksum; the key pair is computed from it again on every load. A
- * save that is interrupted leaves the previous key pair or the new one.
+ * with a checksum; the key pair is computed from it again on every load. An
+ * interrupted replacement can also leave no key. For a permanent device
+ * identity, provision separately and treat a missing key as an error.
  *
  * NVS is not encrypted unless NVS encryption is enabled: without it, anyone
  * who can read the flash can read the key. And erasing a key does not
@@ -52,20 +53,19 @@ static void printHex(const char *label, const uint8_t *data, size_t len) {
 static bool loadOrCreate() {
   mlkem::NvsError error;
 
-  if (MLKEM768_NVS::hasKeypair(NVS_NAMESPACE)) {
-    Serial.println("Found a key pair in NVS, loading...");
-    unsigned long start = millis();
-    if (!MLKEM768_NVS::loadKeypair(NVS_NAMESPACE, pk, sk, &error)) {
-      Serial.printf("ERROR: could not load the key pair: %s\n",
-                    mlkem::nvsErrorText(error));
-      return false;
-    }
+  unsigned long start = millis();
+  if (MLKEM768_NVS::loadKeypair(NVS_NAMESPACE, pk, sk, &error)) {
     Serial.printf("Key pair loaded in %lu ms\n", millis() - start);
     return true;
   }
+  if (error != mlkem::NvsError::NOT_FOUND) {
+    Serial.printf("ERROR: could not load the key pair: %s\n",
+                  mlkem::nvsErrorText(error));
+    return false;
+  }
 
   Serial.println("No key pair in NVS. Generating one...");
-  unsigned long start = millis();
+  start = millis();
   // If the key pair cannot be stored, it is not handed out either: pk and
   // sk are left at zero.
   if (!MLKEM768_NVS::generateAndSave(NVS_NAMESPACE, pk, sk, &error)) {

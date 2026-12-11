@@ -18,8 +18,7 @@
  * What is written to NVS: 78 bytes for a key pair stored as its seed,
  * 3,182 bytes for one stored as its secret key.
  *
- * Requires: ESP32 Arduino core with the Preferences library (included by
- * default)
+ * Requires the ESP32 Arduino core with NVS support.
  *
  * Copyright (c) Asimov / NeuraiProject
  * SPDX-License-Identifier: Apache-2.0

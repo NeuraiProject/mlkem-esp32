@@ -227,6 +227,21 @@ static void functional() {
             allZero(pk, sizeof(pk)) && allZero(sk, sizeof(sk)),
         "empty: loadKeypair() fails with NOT_FOUND and leaves zeros");
 
+  /* A different NVS type under the record name must not look absent. */
+  {
+    Preferences prefs;
+    bool written = prefs.begin(NS_FUNCTIONAL, false) &&
+                   prefs.putUChar("mlkem_key", 42) == 1;
+    prefs.end();
+    check(written && Store::hasKeypair(NS_FUNCTIONAL) &&
+              !Store::loadKeypair(NS_FUNCTIONAL, pk, sk, &error) &&
+              error == mlkem::NvsError::INVALID_RECORD &&
+              allZero(pk, sizeof(pk)) && allZero(sk, sizeof(sk)),
+          "wrong NVS type: INVALID_RECORD, outputs zero");
+    check(Store::eraseKeypair(NS_FUNCTIONAL, &error),
+          "erase: removes an invalid entry");
+  }
+
   /* Generate and store, then load. */
   check(Store::generateAndSave(NS_FUNCTIONAL, pk2, sk2, &error),
         "generateAndSave(): succeeds");
@@ -250,6 +265,11 @@ static void functional() {
                            identityB.sk, sizeof(identityB.sk), &error) &&
             Store::loadKeypair(NS_FUNCTIONAL, pk, sk, &error) && is(identityB),
         "saveKeypair(): replaces the key pair, and B loads");
+
+  memset(pk, 0xAA, sizeof(pk));
+  check(Store::loadPublicKey(NS_FUNCTIONAL, pk, &error) &&
+            memcmp(pk, identityB.pk, sizeof(pk)) == 0,
+        "loadPublicKey(): extracts B from a secret-key record");
 
   /* What must be refused. */
   check(!Store::saveKeypair(NS_FUNCTIONAL, identityA.pk, sizeof(identityA.pk),

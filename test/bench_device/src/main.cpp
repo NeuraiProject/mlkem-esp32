@@ -326,8 +326,8 @@ IRAM_ATTR __attribute__((noinline)) uint32_t bench_mac16s(uint32_t a,
 }
 
 /* The multiplication of two coefficients modulo q = 3329, with the
- * arithmetic of mlkem-native (mlk_fqmul in src/poly.c, which is
- * mlk_montgomery_reduce of src/poly.h on a signed 16 x 16 product): the
+ * arithmetic of mlkem-native (mlk_fqmul in src/mlkem-native/poly.c, which is
+ * mlk_montgomery_reduce of src/mlkem-native/poly.h on a signed 16 x 16 product): the
  * operation the number-theoretic transform is made of. */
 IRAM_ATTR __attribute__((noinline)) uint32_t bench_fqmul(uint32_t a,
                                                          uint32_t b) {

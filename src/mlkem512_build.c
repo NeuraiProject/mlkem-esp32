@@ -28,6 +28,6 @@
 #define MLK_CONFIG_PARAMETER_SET 512
 #define MLK_CONFIG_MULTILEVEL_NO_SHARED
 
-#include "indcpa.c"
-#include "kem.c"
-#include "poly_k.c"
+#include "mlkem-native/indcpa.c"
+#include "mlkem-native/kem.c"
+#include "mlkem-native/poly_k.c"

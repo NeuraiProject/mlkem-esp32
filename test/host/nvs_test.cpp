@@ -1,6 +1,6 @@
 /*
  * Tests of the NVS key storage classes (MLKEM512_NVS, MLKEM768_NVS and
- * MLKEM1024_NVS), run against the stand-ins for Preferences and for the
+ * MLKEM1024_NVS), run against the stand-ins for ESP-IDF NVS and the
  * ESP32 heap in mock/.
  *
  * What the classes must guarantee:
@@ -333,6 +333,8 @@ static void basics() {
   error = NvsError::WRITE_FAILED;
   expect(Store::eraseKeypair(NS, &error) && error == NvsError::OK,
          "erasing where there is nothing succeeds");
+  expect(nvs().data.empty(), "erasing a missing key creates no namespace");
+  nvs().data.emplace(NS, mocknvs::Namespace());
   expect(!Store::hasKeypair(NS) && Loaded<Store>().failed(NvsError::NOT_FOUND),
          "a namespace that exists and is empty has no key");
 
@@ -942,7 +944,7 @@ static void space(size_t seedNeeds, size_t keyNeeds) {
     const Format format = static_cast<Format>(f);
     const std::string what = formatNames[f];
     nvs().reset();
-    expect(Store::eraseKeypair(NS), what + ": setup");
+    nvs().data.emplace(NS, mocknvs::Namespace());
 
     setFree(needs[f] - 1);
     nvs().clearFaults();
@@ -979,7 +981,7 @@ static void space(size_t seedNeeds, size_t keyNeeds) {
          "previous key pair stays");
 
   nvs().reset();
-  expect(Store::eraseKeypair(NS), "setup");
+  nvs().data.emplace(NS, mocknvs::Namespace());
   setFree(seedNeeds);
   nvs().clearFaults();
   expect(!save<Store>(SECRET_KEY, a, &error) && error == NvsError::NO_SPACE &&
@@ -1010,7 +1012,7 @@ static const char *const faultOpNames[FAULT_OPS] = {
     "loadPublicKey of a seed record",
     "loadPublicKey of a secret-key record"};
 /* The blocks each one takes from the heap for itself. */
-static const int ownBlocks[FAULT_OPS] = {1, 2, 2, 1, 1, 2, 2};
+static const int ownBlocks[FAULT_OPS] = {1, 2, 2, 1, 1, 2, 1};
 
 static Format startOf(int op) {
   return op == F_LOAD_SECRET_KEY || op == F_LOAD_PUBLIC_SECRET_KEY ? SECRET_KEY
@@ -1077,17 +1079,62 @@ static int faults() {
          "outputs zero");
   expect(!Store::eraseKeypair(NS, &error) && error == NvsError::CANNOT_OPEN,
          "eraseKeypair reports that the namespace cannot be opened");
-  expect(Loaded<Store>().failed(NvsError::NOT_FOUND) && !Store::hasKeypair(NS),
-         "a namespace that cannot be opened is reported as holding no key");
+  expect(Loaded<Store>().failed(NvsError::CANNOT_OPEN) && !Store::hasKeypair(NS),
+         "a failed open is distinct from a missing key");
   nvs().clearFaults();
   expect(Loaded<Store>().is(a), "and the key pair is still there");
+
+  for (int phase = 0; phase < 2; phase++) {
+    nvs().failLength = phase == 0;
+    nvs().failRead = phase == 1;
+    Buf pk(K::PUBLIC_KEY_SIZE, 0xA5);
+    expect(Loaded<Store>().failed(NvsError::READ_FAILED) &&
+               !Store::loadPublicKey(NS, pk.data(), &error) &&
+               error == NvsError::READ_FAILED && pk.allZero(),
+           "a failed length or data read is distinct from a missing key");
+    nvs().clearFaults();
+    expect(Loaded<Store>().is(a), "the key survives a read error");
+  }
+  nvs().wrongType = true;
+  expect(Store::hasKeypair(NS) && Loaded<Store>().failed(NvsError::INVALID_RECORD),
+         "a non-blob entry is present but invalid");
+  nvs().failFind = true;
+  expect(Loaded<Store>().failed(NvsError::READ_FAILED),
+         "failed type lookup cannot authorize key creation");
+  nvs().clearFaults();
+  nvs().failStats = true;
+  expect(Generated<Store>(b).failed(NvsError::READ_FAILED) &&
+             nvs().putCalls == 0 && Loaded<Store>().is(a),
+         "a failed space query prevents writing");
+  nvs().clearFaults();
+  nvs().failCommit = true;
+  expect(Generated<Store>(b).failed(NvsError::WRITE_FAILED) &&
+             !Store::eraseKeypair(NS, &error) && error == NvsError::ERASE_FAILED,
+         "failed commits are reported for both writes and erases");
+  nvs().clearFaults();
+  nvs().failRead = true;
+  expect(Generated<Store>(b).failed(NvsError::WRITE_FAILED),
+         "a failed read-back never reports success");
+  nvs().clearFaults();
+  expect(save<Store>(SEED, a), "restore the original key");
+  const mocknvs::Blob good = record();
+  record().resize(SEED_RECORD + 1);
+  heap().reset();
+  heap().failOnCall = 1;
+  Buf publicKey(K::PUBLIC_KEY_SIZE, 0xA5);
+  expect(!Store::loadPublicKey(NS, publicKey.data(), &error) &&
+             error == NvsError::INVALID_RECORD && publicKey.allZero() &&
+             heap().calls == 0,
+         "an impossible record length is rejected before allocating");
+  heap().reset();
+  record() = good;
 
   /* Names NVS does not take: empty, and longer than 15 characters. */
   const char *const names[] = {"", "sixteen_chars_ns"};
   for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
     expect(!save<Store>(SEED, b, &error, names[i]) &&
                error == NvsError::CANNOT_OPEN && !Store::hasKeypair(names[i]) &&
-               Loaded<Store>(names[i]).failed(NvsError::NOT_FOUND),
+               Loaded<Store>(names[i]).failed(NvsError::CANNOT_OPEN),
            describe("a namespace name NVS does not take is reported, not "
                     "stored under another name",
                     "characters", static_cast<long>(std::strlen(names[i]))));
@@ -1209,7 +1256,7 @@ static size_t memory() {
   const Identity<K> a(0), b(1);
   const size_t pk = K::PUBLIC_KEY_SIZE, sk = K::SECRET_KEY_SIZE;
   const size_t keyRecord = HEADER + sk + CRC;
-  const size_t check = pk + K::CIPHERTEXT_SIZE + 2 * K::SHARED_SECRET_SIZE;
+  const size_t check = pk + 2 * K::SHARED_SECRET_SIZE;
   const size_t expected[FAULT_OPS] = {
       SEED_RECORD,
       check > keyRecord ? check : keyRecord,
@@ -1217,7 +1264,7 @@ static size_t memory() {
       SEED_RECORD,
       keyRecord,
       sk + SEED_RECORD,
-      sk + keyRecord};
+      keyRecord};
   size_t largest = 0;
   for (int op = 0; op < FAULT_OPS; op++) {
     nvs().reset();
@@ -1310,7 +1357,7 @@ static void errorTexts() {
       NvsError::INVALID_RECORD, NvsError::WRONG_PARAMETER_SET,
       NvsError::INVALID_KEY,  NvsError::NO_SPACE,
       NvsError::WRITE_FAILED, NvsError::ERASE_FAILED,
-      NvsError::OUT_OF_MEMORY, NvsError::RANDOM_FAILED};
+      NvsError::OUT_OF_MEMORY, NvsError::RANDOM_FAILED, NvsError::READ_FAILED};
   const size_t count = sizeof(all) / sizeof(all[0]);
   bool distinct = true;
   for (size_t i = 0; i < count; i++) {
@@ -1324,7 +1371,7 @@ static void errorTexts() {
       }
     }
   }
-  expect(distinct && count == 12, "every reason has a text of its own");
+  expect(distinct && count == 13, "every reason has a text of its own");
   expect(std::string(mlkem::nvsErrorText(static_cast<NvsError>(200))) ==
              "unknown",
          "a value that is no reason gives \"unknown\"");

@@ -2,6 +2,22 @@
 
 Changes to the mlkem library for ESP32, newest first.
 
+## 0.2.0 - 2026-12-11
+
+- Moved the unmodified mlkem-native sources into `src/mlkem-native/` and
+  the integration notes and checksum manifest into `upstream/`. Existing
+  Arduino and PlatformIO include paths still work.
+- NVS loads now report `CANNOT_OPEN` for namespace access errors and
+  `READ_FAILED` for failed reads. The storage example creates a key only
+  on `NOT_FOUND`. Erasing a key in a missing namespace no longer creates it.
+- Reject invalid record sizes before allocating memory and check for entries
+  of the wrong NVS type before reporting a missing key.
+- Reduced the peak size of the NVS classes' own buffers from 6,350 to
+  3,246 bytes. The on-flash format is unchanged.
+- Synchronized the optional allocation counters across tasks.
+- Added host and ESP32 regression tests for NVS errors, public key loading
+  and concurrent allocation accounting.
+
 ## 0.1.0 - 2026-12-10
 
 First release: ML-KEM (FIPS 203) for ESP32 as an Arduino / PlatformIO

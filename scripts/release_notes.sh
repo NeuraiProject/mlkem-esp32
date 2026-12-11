@@ -173,7 +173,12 @@ fence=$(printf '%s\n' "$commits" | awk '
 
 # --- 4. mlkem-native ---
 
-manifest=$(file UPSTREAM.sha256)
+# Older tags kept the manifest at the repository root.
+if git cat-file -e "$commit:upstream/UPSTREAM.sha256" 2> /dev/null; then
+  manifest=$(file upstream/UPSTREAM.sha256)
+else
+  manifest=$(file UPSTREAM.sha256)
+fi
 upstream_ref=$(printf '%s\n' "$manifest" | sed -n 's/^# ref: //p')
 upstream_commit=$(printf '%s\n' "$manifest" | sed -n 's/^# commit: //p')
 [ -n "$upstream_ref" ] && [ -n "$upstream_commit" ] ||

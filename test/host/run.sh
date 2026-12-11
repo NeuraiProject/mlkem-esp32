@@ -35,7 +35,7 @@
 #  10. random source registration and replacement of the source; and the
 #                    machine code of a wipe done with secureZero()
 #  11. NVS           the classes that keep a key pair in NVS, against a
-#                    stand-in for the Preferences library: every save and
+#                    stand-in for the ESP-IDF NVS API: every save and
 #                    erase cut off at each of its storage operations, what
 #                    loads compared byte by byte; damaged records; storage,
 #                    memory and randomness failing
@@ -84,7 +84,7 @@
 # failure, never a skipped test. MLKEM_PINNED_DIR names another directory
 # and MLKEM_PINNED_OFFLINE=1 forbids downloading.
 #
-# Step 18 needs the 32-bit libraries of the compiler, sanitizers included
+# Step 20 needs the 32-bit libraries of the compiler, sanitizers included
 # (gcc-multilib and g++-multilib on Debian and Ubuntu). It starts with the
 # pre-check of step 2, built for 32 bits. If that fails, the step is
 # announced as NOT EXECUTED and the rest still counts; with
@@ -93,10 +93,10 @@
 # Block A is built in a temporary tree. Upstream's tests include their files
 # by paths relative to the mlkem-native repository
 # (../../mlkem/src/poly.h, ../notrandombytes/notrandombytes.h, ...), and this
-# library keeps the core in src/, not in mlkem/src/. So the tree has
+# library keeps the core in src/mlkem-native/. The tree has
 # upstream's layout and is made of copies of files of this repository:
 #
-#   every vendored file      at the upstream path recorded in UPSTREAM.sha256
+#   every vendored file      at the upstream path recorded in upstream/UPSTREAM.sha256
 #   mlkem/mlkem_native_config.h          src/mlkem_native_config.h
 #   mlkem/src/mlkem{512,1024}_build.c    src/mlkem{512,1024}_build.c
 #   test/src/test_namespace.h            test/host/adapters/test_namespace.h
@@ -108,9 +108,8 @@
 # The other steps test the port. They build the library the way a sketch
 # gets it: every .c file under src/, with src/ as the only include
 # directory. src/esp32/ needs the ESP32 SDK; rng_host.c and alloc_host.c
-# stand in for it. The NVS classes need the Preferences library of the
-# Arduino core and the heap of ESP-IDF; the two headers in mock/ stand in
-# for those.
+# stand in for it. The headers in mock/ stand in for the ESP-IDF NVS API,
+# version and heap used by the NVS classes.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -423,7 +422,7 @@ step "block A: tree with upstream's layout"
 tree="$out/upstream-tree"
 rm -rf "$tree"
 mkdir -p "$tree"
-grep -v '^#' "$root/UPSTREAM.sha256" | while read -r _ local upstream; do
+grep -v '^#' "$root/upstream/UPSTREAM.sha256" | while read -r _ local upstream; do
   mkdir -p "$tree/$(dirname "$upstream")"
   cp "$root/$local" "$tree/$upstream"
 done
@@ -439,8 +438,9 @@ place src/mlkem1024_build.c mlkem/src/mlkem1024_build.c
 place test/host/adapters/test_namespace.h test/src/test_namespace.h
 echo "$(find "$tree" -type f | wc -l) files in $tree"
 
-# -Imlkem is how upstream finds the configuration; -Imlkem/src is where the
-# port's configuration finds sys.h, which sits next to it in src/.
+# The port's build units and configuration include mlkem-native/<file>.
+# Resolve those paths to the same sources that upstream tests include.
+ln -s src "$tree/mlkem/mlkem-native"
 include="-I$tree/mlkem -I$tree/mlkem/src"
 
 block_a "$out/blockA" ""

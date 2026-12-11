@@ -7,8 +7,8 @@
  * block before it calls mlkem_esp32_free().
  *
  * With MLKEM_ESP32_ALLOC_STATS two figures are tracked, for measurements;
- * mlkem_esp32.h describes them. The counters are not safe to read while
- * another task is inside the library.
+ * mlkem_esp32.h describes them. A short critical section protects the
+ * counters when several tasks use the library.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -26,6 +26,9 @@
 
 #if defined(MLKEM_ESP32_ALLOC_STATS)
 
+#include <freertos/FreeRTOS.h>
+
+static portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
 static size_t requested, requested_peak, largest_request;
 static size_t heap_free_at_reset, heap_peak;
 
@@ -37,20 +40,42 @@ static size_t heap_free_at_reset, heap_peak;
 
 void mlkem_esp32_alloc_stats_reset(void)
 {
+  size_t heap_free = heap_caps_get_free_size(MLKEM_ESP32_HEAP_CAPS);
+
+  portENTER_CRITICAL(&stats_lock);
   requested_peak = requested;
   largest_request = 0;
   heap_peak = 0;
-  heap_free_at_reset = heap_caps_get_free_size(MLKEM_ESP32_HEAP_CAPS);
+  heap_free_at_reset = heap_free;
+  portEXIT_CRITICAL(&stats_lock);
 }
 
-size_t mlkem_esp32_alloc_requested_peak(void) { return requested_peak; }
-size_t mlkem_esp32_alloc_largest_request(void) { return largest_request; }
-size_t mlkem_esp32_alloc_heap_peak(void) { return heap_peak; }
+static size_t read_counter(const size_t *counter)
+{
+  size_t value;
+  portENTER_CRITICAL(&stats_lock);
+  value = *counter;
+  portEXIT_CRITICAL(&stats_lock);
+  return value;
+}
+
+size_t mlkem_esp32_alloc_requested_peak(void)
+{
+  return read_counter(&requested_peak);
+}
+
+size_t mlkem_esp32_alloc_largest_request(void)
+{
+  return read_counter(&largest_request);
+}
+
+size_t mlkem_esp32_alloc_heap_peak(void) { return read_counter(&heap_peak); }
 
 static void count_alloc(size_t size)
 {
   size_t heap_free = heap_caps_get_free_size(MLKEM_ESP32_HEAP_CAPS);
 
+  portENTER_CRITICAL(&stats_lock);
   requested += REQUESTED_BYTES(size);
   if (requested > requested_peak)
   {
@@ -65,6 +90,7 @@ static void count_alloc(size_t size)
   {
     heap_peak = heap_free_at_reset - heap_free;
   }
+  portEXIT_CRITICAL(&stats_lock);
 }
 
 #endif /* MLKEM_ESP32_ALLOC_STATS */
@@ -86,7 +112,9 @@ void mlkem_esp32_free(void *ptr, size_t size)
 #if defined(MLKEM_ESP32_ALLOC_STATS)
   if (ptr != NULL)
   {
+    portENTER_CRITICAL(&stats_lock);
     requested -= REQUESTED_BYTES(size);
+    portEXIT_CRITICAL(&stats_lock);
   }
 #else
   (void)size;

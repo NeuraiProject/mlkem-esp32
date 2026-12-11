@@ -6,7 +6,7 @@
 #
 # Copies, without modification:
 #
-#   - into src/: the portable C implementation (mlkem/src, without the native/
+#   - into src/mlkem-native/: the portable C implementation (mlkem/src, without the native/
 #     backends, which is what upstream's README prescribes for a C-only
 #     build), the public header mlkem_native.h and the license;
 #   - into test/upstream/: upstream's own tests of the core (KAT generator,
@@ -16,12 +16,12 @@
 #     relative path.
 #
 # Vendored files that upstream no longer has are removed. The result is
-# recorded in UPSTREAM.sha256, which scripts/check_upstream.sh verifies.
+# recorded in upstream/UPSTREAM.sha256, which scripts/check_upstream.sh verifies.
 #
 # The port's own files are not touched. In particular
 # src/mlkem_native_config.h is the port's configuration: after an update,
 # compare it with the new upstream mlkem/mlkem_native_config.h and merge new
-# options by hand. Then run test/host/run.sh and update UPSTREAM.md.
+# options by hand. Then run test/host/run.sh and update upstream/UPSTREAM.md.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -30,7 +30,7 @@ set -eu
 url=https://github.com/pq-code-package/mlkem-native
 ref=${1:?usage: $0 <tag-or-commit> [path-to-checkout]}
 root=$(cd "$(dirname "$0")/.." && pwd)
-manifest="$root/UPSTREAM.sha256"
+manifest="$root/upstream/UPSTREAM.sha256"
 
 if [ $# -ge 2 ]; then
   up=$(cd "$2" && pwd)
@@ -76,13 +76,13 @@ META.yml
 files=$(
   cd "$up"
   for f in mlkem/src/*.c mlkem/src/*.h mlkem/src/*.inc; do
-    echo "$f src/${f#mlkem/src/}"
+    echo "$f src/mlkem-native/${f#mlkem/src/}"
   done
   for f in mlkem/src/fips202/*.c mlkem/src/fips202/*.h; do
-    echo "$f src/fips202/${f#mlkem/src/fips202/}"
+    echo "$f src/mlkem-native/${f#mlkem/src/}"
   done
-  echo "mlkem/mlkem_native.h src/mlkem_native.h"
-  echo "LICENSE src/LICENSE.mlkem-native"
+  echo "mlkem/mlkem_native.h src/mlkem-native/mlkem_native.h"
+  echo "LICENSE src/mlkem-native/LICENSE.mlkem-native"
   for f in $tests; do
     echo "$f test/upstream/$f"
   done
@@ -127,7 +127,7 @@ for unit in mlkem512_build.c mlkem1024_build.c; do
     echo "WARNING: src/$unit is missing" >&2
     continue
   fi
-  included=$(sed -n 's/^#include "\(.*\.c\)"$/\1/p' "$root/src/$unit" | sort | tr '\n' ' ')
+  included=$(sed -n 's|^#include "mlkem-native/\(.*\.c\)"$|\1|p' "$root/src/$unit" | sort | tr '\n' ' ')
   if [ "$included" != "$dependent" ]; then
     echo "WARNING: src/$unit includes: $included" >&2
     echo "         level-dependent upstream sources are: $dependent" >&2

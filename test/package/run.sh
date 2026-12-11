@@ -55,10 +55,12 @@ python=${PYTHON:-python3}
 fqbns=${MLKEM_FQBNS:-esp32:esp32:esp32 esp32:esp32:esp32s3 esp32:esp32:esp32c3}
 
 # What the folder of the package holds, in the order of "ls".
-expected="CHANGELOG.md LICENSE README.md UPSTREAM.md examples keywords.txt library.json library.properties src"
+expected="CHANGELOG.md LICENSE README.md examples keywords.txt library.json library.properties src upstream"
 # Files that must not be lost on the way: the licences, and the data of the
 # self-test sketch.
-required="LICENSE src/LICENSE.mlkem-native src/MLKEM768.h src/mlkem_esp32.h
+required="LICENSE upstream/UPSTREAM.md upstream/UPSTREAM.sha256
+src/mlkem-native/LICENSE.mlkem-native src/mlkem-native/mlkem_native.h
+src/mlkem-native/kem.c src/mlkem_native.h src/MLKEM768.h src/mlkem_esp32.h
 examples/mlkem_test_vectors/kat_data.h examples/mlkem_test_vectors/acvp_vectors.h"
 
 step() { printf '\n== %s\n' "$1"; }

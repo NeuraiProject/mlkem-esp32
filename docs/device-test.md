@@ -72,7 +72,9 @@ prints what it says and writes it to a file, until a line that matches
 
    Expected, both times: six `[PASS]` lines and `Results: ALL TESTS PASSED`.
    A task that is left with less than 2 KB of stack is a failure. Note the
-   `never used` figures.
+   `never used` figures. Repeat the heap build with
+   `-DMLKEM_ESP32_ALLOC_STATS` in the build flags to check that the shared
+   allocation counter returns to zero after each run.
 
 3. **Time, memory and multiplications** (`test/bench_device`), in its three
    builds: the default one, with Keccak one at a time, and with the working
@@ -132,7 +134,7 @@ prints what it says and writes it to a file, until a line that matches
    python3 test/nvs_device/reboots.py --port /dev/ttyACM0 --log nvs_device.txt
    ```
 
-   The script first runs the test of the NVS functions, 20 checks, one of
+   The script first runs the test of the NVS functions, 23 checks, one of
    which fills NVS until a secret key does not fit. Then it resets the board
    100 times at random moments while the firmware replaces a seed record and
    a secret-key record of ML-KEM-1024 in turn, and after every reset each

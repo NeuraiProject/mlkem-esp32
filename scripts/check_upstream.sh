@@ -2,7 +2,7 @@
 # Check that the vendored mlkem-native code and tests are untouched.
 #
 #   scripts/check_upstream.sh            every vendored file still has the hash
-#                                        recorded in UPSTREAM.sha256; src/ holds
+#                                        recorded in upstream/UPSTREAM.sha256; src/ holds
 #                                        nothing but those files and the
 #                                        port's own; test/upstream/ holds
 #                                        nothing but vendored files
@@ -15,12 +15,13 @@ set -eu
 
 url=https://github.com/pq-code-package/mlkem-native
 root=$(cd "$(dirname "$0")/.." && pwd)
-manifest="$root/UPSTREAM.sha256"
+manifest="$root/upstream/UPSTREAM.sha256"
 commit=$(sed -n 's/^# commit: //p' "$manifest")
 status=0
 
 # Files in src/ that belong to the port, not to upstream.
 port_files="
+src/mlkem_native.h
 src/mlkem_native_config.h
 src/mlkem512_build.c
 src/mlkem1024_build.c

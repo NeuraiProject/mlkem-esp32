@@ -1,6 +1,6 @@
 {
   "name": "mlkem",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "ML-KEM (FIPS 203) post-quantum key encapsulation for ESP32. All three parameter sets (ML-KEM-512/768/1024), built on mlkem-native v2.1.0.",
   "keywords": "post-quantum, cryptography, key-encapsulation, kem, mlkem, kyber, fips203, pqc, lattice, mlkem512, mlkem768, mlkem1024",
   "license": "Apache-2.0",
@@ -19,6 +19,6 @@
   "platforms": "espressif32",
   "headers": ["MLKEM512.h", "MLKEM768.h", "MLKEM1024.h", "MLKEM.h", "MLKEM512_NVS.h", "MLKEM768_NVS.h", "MLKEM1024_NVS.h", "MLKEM_NVS.h", "mlkem_esp32.h", "mlkem_native.h", "mlkem_native_all.h"],
   "export": {
-    "include": ["src", "examples", "library.properties", "library.json", "keywords.txt", "README.md", "CHANGELOG.md", "LICENSE", "UPSTREAM.md"]
+    "include": ["src", "examples", "library.properties", "library.json", "keywords.txt", "README.md", "CHANGELOG.md", "LICENSE", "upstream/UPSTREAM.md", "upstream/UPSTREAM.sha256"]
   }
 }

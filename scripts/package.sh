@@ -10,7 +10,7 @@
 # The ZIP holds what someone who uses the library needs and nothing else:
 #
 #   src/ examples/ library.properties library.json keywords.txt
-#   README.md CHANGELOG.md LICENSE UPSTREAM.md
+#   README.md CHANGELOG.md LICENSE upstream/UPSTREAM.md upstream/UPSTREAM.sha256
 #
 # all inside one folder, mlkem-esp32/. Tests, scripts and work files are
 # left out.
@@ -39,7 +39,7 @@ export LC_ALL
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$root/dist}
 folder=mlkem-esp32
-contents="src examples library.properties library.json keywords.txt README.md CHANGELOG.md LICENSE UPSTREAM.md"
+contents="src examples library.properties library.json keywords.txt README.md CHANGELOG.md LICENSE upstream/UPSTREAM.md upstream/UPSTREAM.sha256"
 
 fail() {
   echo "FAILED: $1" >&2

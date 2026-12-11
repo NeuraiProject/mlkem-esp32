@@ -108,7 +108,7 @@ the repository.
 
 ### Arduino IDE
 
-1. Download `mlkem-esp32-0.1.0.zip` from the
+1. Download `mlkem-esp32-0.2.0.zip` from the
    [releases](https://github.com/NeuraiProject/mlkem-esp32/releases).
 2. Sketch > Include Library > Add .ZIP Library, and choose the file.
 
@@ -118,7 +118,7 @@ The library is called `mlkem`, and its examples come with it.
 
 ```sh
 arduino-cli config set library.enable_unsafe_install true
-arduino-cli lib install --zip-path mlkem-esp32-0.1.0.zip
+arduino-cli lib install --zip-path mlkem-esp32-0.2.0.zip
 ```
 
 or, from the repository,
@@ -130,11 +130,11 @@ Add to `platformio.ini`:
 
 ```ini
 lib_deps =
-    https://github.com/NeuraiProject/mlkem-esp32.git#v0.1.0
+    https://github.com/NeuraiProject/mlkem-esp32.git#v0.2.0
 ```
 
-`#v0.1.0` names the release; without it PlatformIO takes the newest commit
-of the repository. The ZIP of a release installs with PlatformIO as well.
+`#v0.2.0` selects this release. Omit the tag to use the newest commit
+in the repository. PlatformIO can also install the release ZIP.
 
 ## Quick start
 
@@ -381,9 +381,9 @@ shows both ways.
 
 ## Using it from several tasks
 
-The library keeps nothing between calls except the registered random
-source, so tasks can call it at the same time. Three conditions for
-`mlkem::setRandomSource()`:
+Tasks can call the library at the same time. The registered random source
+and the optional allocation counters are shared across tasks. Follow these
+rules for `mlkem::setRandomSource()`.
 
 1. Call it before the tasks that use the library start. It is not
    synchronized with operations in progress.
@@ -486,7 +486,7 @@ sketch. With PlatformIO, set them with `build_flags`; with arduino-cli, with
 | --- | --- |
 | `-DMLKEM_ESP32_USE_STACK` | The working memory comes from the stack of the calling task and nothing from the heap, which is how mlkem-native works by default. An operation then needs up to 13,724 bytes of stack for ML-KEM-512, 18,908 for ML-KEM-768 and 25,276 for ML-KEM-1024. Tasks with 17,344, 22,528 and 28,896 bytes, which is 8,192 plus the working memory of the parameter set, were left with at least 3,468 bytes never used. |
 | `-DMLK_CONFIG_SERIAL_FIPS202_ONLY` | An option of mlkem-native: it computes Keccak one state at a time instead of four. On the three chips measured an operation took about 2,000 bytes less stack. It took no more time on the ESP32-S3 and on the ESP32-C3; on the ESP32-P4, up to 2% more with ML-KEM-1024. It is off because mlkem-native says to enable it only when it is needed. |
-| `-DMLKEM_ESP32_ALLOC_STATS` | Adds counters of the working memory, for measurements; `mlkem_esp32.h` describes them. Not with `MLKEM_ESP32_USE_STACK`. |
+| `-DMLKEM_ESP32_ALLOC_STATS` | Measures working memory across all tasks. Run one task at a time for per-operation figures. See `mlkem_esp32.h`. Incompatible with `MLKEM_ESP32_USE_STACK`. |
 
 ## Key storage in NVS
 
@@ -503,9 +503,10 @@ static uint8_t sk[MLKEM768::SECRET_KEY_SIZE];
 // The key pair of the device: made on the first start, loaded afterwards
 bool loadOrCreate() {
   mlkem::NvsError error;
-  bool ok = MLKEM768_NVS::hasKeypair("mlkem")
-                ? MLKEM768_NVS::loadKeypair("mlkem", pk, sk, &error)
-                : MLKEM768_NVS::generateAndSave("mlkem", pk, sk, &error);
+  bool ok = MLKEM768_NVS::loadKeypair("mlkem", pk, sk, &error);
+  if (!ok && error == mlkem::NvsError::NOT_FOUND) {
+    ok = MLKEM768_NVS::generateAndSave("mlkem", pk, sk, &error);
+  }
   if (!ok) {
     Serial.println(mlkem::nvsErrorText(error));
   }
@@ -531,9 +532,15 @@ bool hasKeypair(const char *ns);
 bool eraseKeypair(const char *ns, mlkem::NvsError *error = nullptr);
 ```
 
-Each returns `true` on success. `error` receives the reason for a failure,
-and `mlkem::nvsErrorText()` puts it in words. When a call fails, its output
-buffers are zero.
+`hasKeypair()` is a presence check and can also return `false` on an access
+error. Use `loadKeypair()` to distinguish a missing key (`NOT_FOUND`) from
+an opening error (`CANNOT_OPEN`), a read error (`READ_FAILED`) or an invalid
+record. The other methods return `true` on success and zero their outputs
+on failure. Use `mlkem::nvsErrorText(error)` for the reason.
+
+The example creates a key whenever NVS reports it missing. If the device
+must keep its identity, provision the key separately and treat a missing
+key on subsequent boots as a recovery event.
 
 **What is stored.** A single record with a CRC: the 64-byte seed for a key
 pair made by `generateAndSave()` or stored with `saveSeed()`, or the secret
@@ -604,9 +611,10 @@ record is 21 to 41 times smaller.
 **Time and memory.** Loading a key pair stored as its seed generates it
 again: the `mlkem_nvs_storage` example generated and stored an ML-KEM-768
 key pair in 6 to 10 ms and loaded it in 3 to 8 ms, depending on the chip. On
-top of the working memory
-of the operations they run, the classes take up to 6.4 KB of internal heap
-for their own buffers, which they wipe before releasing.
+top of the cryptographic working memory, the NVS classes request at most
+3,246 bytes of internal heap for their own buffers and wipe them before
+release. This peak occurs when loading only the public key from an ML-KEM-1024
+seed. Loading it from a stored secret key needs only the 3,182-byte record.
 
 **Not encrypted by default.** NVS is plain flash unless
 [NVS encryption](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/storage/nvs_encryption.html)
@@ -728,8 +736,8 @@ UndefinedBehaviorSanitizer:
   mlkem-native publishes in its `MLK_TOTAL_ALLOC_*` constants;
 - checks the registration of a random source, and reads the machine code to
   see that a wipe done with `secureZero()` is not optimized away;
-- tests the NVS classes against a stand-in for the `Preferences` library
-  of the Arduino core: every save and every erase is cut off at each of its
+- tests the NVS classes against a stand-in for the ESP-IDF NVS API.
+  Every save and every erase is cut off at each of its
   storage operations, and what loads afterwards must be the previous key
   pair or the new one, compared byte by byte; records with a flipped bit, a
   wrong length or a wrong field, and mixes of two records, must not load;
@@ -883,14 +891,19 @@ compare it with `SHA256SUMS`.
 
 ## Upstream code
 
-[UPSTREAM.md](UPSTREAM.md) records the exact mlkem-native revision, what is
-vendored, what belongs to this port, and how to update.
+The portable C implementation and its license are in
+[`src/mlkem-native/`](src/mlkem-native/). The public include paths are
+unchanged. Use `#include <mlkem_native.h>` for the upstream API.
+
+[Upstream notes](upstream/UPSTREAM.md) describe the imported revision, the
+ESP32 port and the update procedure. The [manifest](upstream/UPSTREAM.sha256)
+lists the local and original paths and SHA-256 hashes of the imported files.
 
 ## License
 
 Apache-2.0; see [LICENSE](LICENSE). The vendored mlkem-native code is
 licensed Apache-2.0 OR ISC OR MIT, and its files keep their headers; see
-`src/LICENSE.mlkem-native`.
+[the upstream license](src/mlkem-native/LICENSE.mlkem-native).
 
 ## Links
 

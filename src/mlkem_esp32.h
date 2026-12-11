@@ -340,8 +340,9 @@ void mlkem_esp32_secure_zero(void *ptr, size_t len);
  *   the ESP-IDF version. It only means something while nothing else
  *   allocates: one task, radio off.
  *
- * The counters are not synchronized: do not read them while another task
- * is inside the library.
+ * The counters are shared across tasks. Updates and individual reads are
+ * synchronized. Reset and sample between operations with other tasks idle
+ * to measure one operation in isolation.
  */
 void mlkem_esp32_alloc_stats_reset(void);
 size_t mlkem_esp32_alloc_requested_peak(void);

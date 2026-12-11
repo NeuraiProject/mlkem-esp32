@@ -209,6 +209,16 @@ static void run(unsigned level, unsigned count) {
 
   uint32_t calls = sourceCalls.load() - callsBefore;
   bool ok = started == count && calls == count * ROUNDS * 2;
+#if defined(MLKEM_ESP32_ALLOC_STATS)
+  /* Reset keeps outstanding requests in the new peak. All workers have
+   * finished, so an unbalanced allocation counter must now be visible. */
+  size_t peak = mlkem_esp32_alloc_requested_peak();
+  mlkem_esp32_alloc_stats_reset();
+  if (peak == 0 || mlkem_esp32_alloc_requested_peak() != 0) {
+    Serial.println("  [FAIL] unbalanced allocation counters");
+    ok = false;
+  }
+#endif
   for (unsigned i = 0; i < count; i++) {
     ok = ok && workers[i].passed &&
          workers[i].freeStack >= MIN_FREE_STACK_BYTES;

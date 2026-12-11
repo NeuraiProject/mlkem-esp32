@@ -1,6 +1,6 @@
 # Upstream code
 
-The ML-KEM implementation in `src/` and the tests in `test/upstream/` are
+The ML-KEM implementation in `src/mlkem-native/` and the tests in `test/upstream/` are
 vendored, unmodified, from
 [mlkem-native](https://github.com/pq-code-package/mlkem-native).
 
@@ -8,19 +8,19 @@ vendored, unmodified, from
 | --- | --- |
 | Release | `v2.1.0` |
 | Commit | `4d69d6b0358e678e3a694ea1bb8404a41770f68e` |
-| License | Apache-2.0 OR ISC OR MIT (`src/LICENSE.mlkem-native`) |
+| License | Apache-2.0 OR ISC OR MIT (`src/mlkem-native/LICENSE.mlkem-native`) |
 | Imported with | `scripts/update_mlkem_native.sh v2.1.0` |
 
 ## What is vendored
 
-`UPSTREAM.sha256` lists every vendored file with its hash and its path
+[`UPSTREAM.sha256`](UPSTREAM.sha256) lists every vendored file with its hash and its path
 upstream:
 
-- `mlkem/src/` → `src/`: the portable C implementation. The native backends
+- `mlkem/src/` → `src/mlkem-native/`: the portable C implementation. The native backends
   (`mlkem/src/native`, `mlkem/src/fips202/native`) are left out, which is
   what mlkem-native's README prescribes for a C-only build.
-- `mlkem/mlkem_native.h` → `src/mlkem_native.h`.
-- `LICENSE` → `src/LICENSE.mlkem-native`.
+- `mlkem/mlkem_native.h` → `src/mlkem-native/mlkem_native.h`.
+- `LICENSE` → `src/mlkem-native/LICENSE.mlkem-native`.
 - mlkem-native's own tests of the core → `test/upstream/`, each at the path
   it has upstream, because they include one another by relative path:
   `test/src/gen_KAT.c`, `test/src/test_mlkem.c`, `test/src/test_unit.c`,
@@ -37,6 +37,7 @@ port's, or if `test/upstream/` holds a file that is not vendored. With
 
 | File | Purpose |
 | --- | --- |
+| `src/mlkem_native.h` | Forwards the original public include path to `src/mlkem-native/mlkem_native.h` for each parameter set. |
 | `src/mlkem_native_config.h` | Build configuration. Starts from upstream's file of the same name; every change is marked `ESP32 port:`. |
 | `src/mlkem512_build.c`, `src/mlkem1024_build.c` | Compile the level-dependent sources again for ML-KEM-512 and ML-KEM-1024. |
 | `src/mlkem_native_all.h` | Upstream's API for the three parameter sets in one header. Follows upstream's `examples/multilevel_build/mlkem_native_all.h`. |
@@ -48,7 +49,7 @@ port's, or if `test/upstream/` holds a file that is not vendored. With
 | `test/host/rng_host.c`, `test/host/alloc_host.c` | Stand-ins for `src/esp32/` in the tests of the port on a PC. |
 | `test/host/vectors.cpp`, `scripts/gen_acvp_vectors.py`, `scripts/gen_wycheproof_vectors.py` | The official test vectors through the API of the port. They follow upstream's `test/acvp/` and `test/wycheproof/`, which are not vendored: see below. |
 | `test/host/alloc_fault.cpp`, `test/host/rng_fault.cpp` | Allocation and randomness failures through the API of the port, after upstream's `test/src/test_alloc.c` and `test/src/test_rng_fail.c`, which are not vendored either. |
-| `test/host/mock/`, `test/host/nvs_test.cpp` | Stand-ins for the `Preferences` library of the Arduino core and for the ESP32 heap, and the tests of the NVS classes on a PC. |
+| `test/host/mock/`, `test/host/nvs_test.cpp` | Stand-ins for the ESP-IDF NVS API and for the ESP32 heap, and the tests of the NVS classes on a PC. |
 | `examples/mlkem_test_vectors/kat.cpp`, `scripts/gen_kat_header.py`, `test/host/example_kat.cpp` | Upstream's known-answer test for a sketch, through the API of the port. The procedure is the one of upstream's `test/src/gen_KAT.c`: see below. |
 | `examples/mlkem_test_vectors/acvp.cpp`, `scripts/gen_acvp_vectors.py --subset` | 51 of the NIST ACVP cases for the same sketch, run and judged as `test/host/vectors.cpp` does. |
 
@@ -143,7 +144,9 @@ repository (`../../mlkem/src/poly.h`, `../notrandombytes/notrandombytes.h`),
 so the script first makes a temporary tree with upstream's layout, out of
 copies of files of this repository: every vendored file at the upstream path
 that `UPSTREAM.sha256` records, plus the port's configuration, its two build
-units, and `test/host/adapters/test_namespace.h`.
+units, and `test/host/adapters/test_namespace.h`. In that temporary tree,
+`mlkem/mlkem-native` points to `mlkem/src` so both sets of include paths
+resolve to the same files.
 
 That last file stands in for upstream's `test/src/test_namespace.h`, which
 forms the names of the API under test for a build of a single parameter set

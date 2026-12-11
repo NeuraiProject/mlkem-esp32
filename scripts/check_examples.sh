@@ -165,7 +165,7 @@ check_include() {         # <file> <place> <kind> <path>
     return
   fi
   case $4 in
-    src/* | test/* | scripts/* | tmp/*)
+    src/* | upstream/* | test/* | scripts/* | tmp/*)
       problem "$2" "includes a path of the repository: $4"
       return ;;
   esac
@@ -313,19 +313,19 @@ $key"
     "examples/sketch/sketch.ino:1: includes a path of the repository: test/host/port_api.h"
 
   sketch internal "$use
-#include <params.h>" "$on"
+#include <mlkem-native/params.h>" "$on"
   expect internal \
-    "examples/sketch/sketch.ino:2: includes an internal header of the library: params.h"
+    "examples/sketch/sketch.ino:2: includes an internal header of the library: mlkem-native/params.h"
 
-  sketch internal-quoted "#include \"fips202/fips202.h\"" "$on"
+  sketch internal-quoted "#include \"mlkem-native/fips202/fips202.h\"" "$on"
   expect internal-quoted \
-    "examples/sketch/sketch.ino:1: includes an internal header of the library: fips202/fips202.h"
+    "examples/sketch/sketch.ino:1: includes an internal header of the library: mlkem-native/fips202/fips202.h"
 
   sketch internal-helper "$use
 #include \"helper.h\"" "$on"
-  echo '  #  include <kem.h>' > "$cases/internal-helper/examples/sketch/helper.h"
+  echo '  #  include <mlkem-native/kem.h>' > "$cases/internal-helper/examples/sketch/helper.h"
   expect internal-helper \
-    "examples/sketch/helper.h:1: includes an internal header of the library: kem.h"
+    "examples/sketch/helper.h:1: includes an internal header of the library: mlkem-native/kem.h"
 
   sketch macro "#include HEADER" "$on"
   expect macro \

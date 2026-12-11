@@ -44,7 +44,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GEN_KAT = ROOT / "test" / "upstream" / "test" / "src" / "gen_KAT.c"
 META = ROOT / "test" / "upstream" / "META.yml"
-MANIFEST = ROOT / "UPSTREAM.sha256"
+MANIFEST = ROOT / "upstream" / "UPSTREAM.sha256"
 DEFAULT_OUT = ROOT / "examples" / "mlkem_test_vectors" / "kat_data.h"
 
 LEVELS = (512, 768, 1024)

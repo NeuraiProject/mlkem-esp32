@@ -19,7 +19,7 @@
  */
 
 /* ESP32 port: this is mlkem-native's mlkem/mlkem_native_config.h with the
- * changes marked "ESP32 port:" below. UPSTREAM.md lists them, and the
+ * changes marked "ESP32 port:" below. upstream/UPSTREAM.md lists them, and the
  * upstream release this file was taken from. Everything else is as upstream
  * ships it. */
 
@@ -464,7 +464,7 @@
 #if !defined(__ASSEMBLER__)
 #include <stddef.h>
 #include <stdint.h>
-#include "sys.h"
+#include "mlkem-native/sys.h"
 #if defined(__cplusplus)
 extern "C"
 {
